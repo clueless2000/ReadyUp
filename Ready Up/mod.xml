@@ -1,0 +1,10 @@
+<Mod title="Ready Up"
+     description="Replaces friendly units' Low Ready stance with tactical High Ready or High Port for primaries (and secondary PDWs) and compressed High Ready for pistols. Adds COD-style Tactical Sprint, Keep Ready Until Contact, automatic wall-barrel folding, real callsign/squad detection, animation speed scaling, full Replay &amp; bidirectional Co-op sync, and slung multi-part weapon attachment repair."
+     image="mod_image.jpg"
+     author="Local"
+     tags="Native DLL code,Animations"
+     changeNotes="v1.0: Initial release. High Ready / High Port / Low Ready stances, Tactical Sprint, Keep Ready Until Contact with Auto Ready-Up Return Delay, Look-At / Strafe / Slice-the-Pie awareness, clean reload chaining, slung weapon attachment repair, Co-op and Replay sync, and dark tactical in-mission panel."
+     languageMod=""
+     gameVersion="116"
+     version="1.0"
+/>
