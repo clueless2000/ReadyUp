@@ -71,4 +71,44 @@
 		<File name="data/animations/khm/high_ready/pistol_tac_sprint.khm" />
 		<Mask name="data/animations/khm/animation_masks/human_lower_body.khm" />
 	</Animation>
+
+	<!-- Muzzle Strike Variations (21 frames / 0.667s, synced to Event frame="7") -->
+	<Animation name="hr_rifle_melee_lr">
+		<File name="data/animations/khm/high_ready/rifle_melee_low_ready.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.06" />
+		<Event frame="7" />
+	</Animation>
+
+	<Animation name="hr_rifle_melee_hr">
+		<File name="data/animations/khm/high_ready/rifle_melee_high_ready.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.06" />
+		<Event frame="7" />
+	</Animation>
+
+	<Animation name="hr_rifle_melee_hp">
+		<File name="data/animations/khm/high_ready/rifle_melee_high_port.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.06" />
+		<Event frame="7" />
+	</Animation>
+
+	<Animation name="hr_rifle_melee_aim">
+		<File name="data/animations/khm/high_ready/rifle_melee_aim.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.06" />
+		<Event frame="7" />
+	</Animation>
+
+	<Animation name="hr_pistol_melee_lr">
+		<File name="data/animations/khm/high_ready/pistol_melee_low_ready.khm" />
+		<Event frame="7" />
+	</Animation>
+
+	<Animation name="hr_pistol_melee_hr">
+		<File name="data/animations/khm/high_ready/pistol_melee_high_ready.khm" />
+		<Event frame="7" />
+	</Animation>
+
+	<Animation name="hr_pistol_melee_aim">
+		<File name="data/animations/khm/high_ready/pistol_melee_aim.khm" />
+		<Event frame="7" />
+	</Animation>
 </Animations>

@@ -68,6 +68,11 @@ enum {
     PISTOL_HIGH_READY = 1
 };
 
+enum {
+    MELEE_STYLE_VANILLA       = 0,
+    MELEE_STYLE_MUZZLE_STRIKE = 1
+};
+
 /* Custom animation clip slots cached from g_actualAnimationLibrary */
 enum {
     CLIP_RIFLE_IDLE_HR = 0,
@@ -84,6 +89,14 @@ enum {
     CLIP_PISTOL_RAISE_HR,
     CLIP_RIFLE_TAC_SPRINT,
     CLIP_PISTOL_TAC_SPRINT,
+    CLIP_SPEED_SCALED_COUNT,
+    CLIP_RIFLE_MELEE_LR = CLIP_SPEED_SCALED_COUNT,
+    CLIP_RIFLE_MELEE_HR,
+    CLIP_RIFLE_MELEE_HP,
+    CLIP_RIFLE_MELEE_AIM,
+    CLIP_PISTOL_MELEE_LR,
+    CLIP_PISTOL_MELEE_HR,
+    CLIP_PISTOL_MELEE_AIM,
     CLIP_COUNT
 };
 
@@ -101,7 +114,14 @@ static const char* const kClipNames[CLIP_COUNT] = {
     "hr_pistol_lower_hr",
     "hr_pistol_raise_hr",
     "hr_rifle_tac_sprint",
-    "hr_pistol_tac_sprint"
+    "hr_pistol_tac_sprint",
+    "hr_rifle_melee_lr",
+    "hr_rifle_melee_hr",
+    "hr_rifle_melee_hp",
+    "hr_rifle_melee_aim",
+    "hr_pistol_melee_lr",
+    "hr_pistol_melee_hr",
+    "hr_pistol_melee_aim"
 };
 
 static const char* const kPrimaryStanceLabels[] = {
@@ -113,6 +133,11 @@ static const char* const kPrimaryStanceLabels[] = {
 static const char* const kPistolStanceLabels[] = {
     "Low Ready (Native)",
     "High Ready"
+};
+
+static const char* const kMeleeStyleLabels[] = {
+    "Vanilla",
+    "Muzzle Strike"
 };
 
 /* Function pointer types */
@@ -168,6 +193,7 @@ static int   g_optCycleVk       = 'J';
 static int   g_optPanelVk       = 'K';
 static int   g_optKeepReadyVk   = 'L';
 static bool  g_optKeepReadyGlob = false;
+static int   g_optMeleeStyle    = MELEE_STYLE_MUZZLE_STRIKE;
 static bool  g_optShowPanel     = false;
 
 /* Mission state */
@@ -286,6 +312,10 @@ static int32_t g_offStateCrouched = -1;
 static int32_t g_offStateSprinting = -1;
 static int32_t g_offStateBlindfire = -1;
 static int32_t g_offStateJustFired = -1;
+static int32_t g_offStateCommand = -1;
+static int32_t g_offEntityAnimSet = -1;
+static int32_t g_offAnimSetName = -1;
+static int32_t g_cmdMelee = -1;
 
 /* Wall raycast bindings (CollisionWorld::RaycastClosestHit with COL_VISION_BLOCK) */
 static FnRaycastClosestHit g_fnRaycastClosestHit = NULL;
@@ -402,23 +432,32 @@ typedef struct {
     int32_t   transUntilMs;   /* game-time smooth lower/raise transition window */
     bool      transToGuarded; /* true = lowering to ready, false = raising to shoot */
     uint8_t   curEqpOvr;      /* latest EQP_OVR_* applied in live mission (for replay recording) */
+    /* Muzzle-strike variation state */
+    bool      meleeInProgress;  /* true while sHumanState::command == HUMAN_CMD_MELEE */
+    bool      meleeFromReady;   /* latched at melee entry: true = Ready Up strike, false = Aiming thump */
+    int32_t   lastMeleeEndMs;   /* last game-time HUMAN_CMD_MELEE was active */
+    int32_t   prevOrigEqpState; /* previous tick's server eEquipmentState before melee */
     /* Co-op remote partner state */
     bool      isRemoteSynced;
     int32_t   remotePrimary;
     int32_t   remotePistol;
     bool      remoteKeepReady;
     bool      remoteTacSprint;
+    int32_t   remoteMeleeStyle;
     /* Co-op last-sent cache for locally-controlled units */
     int32_t   lastSentPrimary;
     int32_t   lastSentPistol;
     int32_t   lastSentKeepReady;
     int32_t   lastSentTacSprint;
+    int32_t   lastSentMeleeStyle;
     /* Replay recorder & playback change-detection caches */
     int32_t   lastRecPri;
     int32_t   lastRecPis;
     int32_t   lastRecKr;
     int32_t   lastRecTs;
     int32_t   lastRecOvr;
+    int32_t   lastRecMs;
+    int32_t   lastRecMf;
     int32_t   lastPlayPri;
     int32_t   lastPlayPis;
     int32_t   lastPlayKr;
@@ -434,7 +473,7 @@ typedef struct {
     uint8_t  globalPistol;
     uint8_t  globalTacSprint;
     uint8_t  globalKeepReady;
-    uint8_t  pad;
+    uint8_t  globalMeleeStyle; /* 0 = legacy v2 (use local), 1 = Vanilla, 2 = Muzzle Strike */
     uint16_t animSpeedPct;
     uint32_t eventCount;
 } ReplayHeader;
@@ -447,7 +486,9 @@ typedef struct {
     uint8_t  keepReady;
     uint8_t  tacSprint;
     uint8_t  eqpOvr;
-    uint8_t  pad[3];
+    uint8_t  meleeStyle; /* 0 = legacy/inherit, 1 = Vanilla, 2 = Muzzle Strike */
+    uint8_t  meleeFlags; /* bit0 = latched, bit1 = meleeFromReady */
+    uint8_t  pad;
 } ReplayEvent;
 
 static ReplayEvent  g_recEvents[REPLAY_MAX_EVENTS];
@@ -559,6 +600,12 @@ static void load_settings(void) {
     g_optPanelVk       = (int)GetPrivateProfileIntW(L"General", L"panel_vk",       'K', g_iniPath);
     g_optKeepReadyVk   = (int)GetPrivateProfileIntW(L"General", L"keep_ready_vk",  'L', g_iniPath);
     g_optKeepReadyGlob = GetPrivateProfileIntW(L"General", L"keep_ready_global", 0, g_iniPath) != 0;
+    {
+        int defStyle = (GetPrivateProfileIntW(L"General", L"melee_variations", 1, g_iniPath) != 0)
+            ? MELEE_STYLE_MUZZLE_STRIKE : MELEE_STYLE_VANILLA;
+        g_optMeleeStyle = (int)GetPrivateProfileIntW(L"General", L"melee_style", defStyle, g_iniPath);
+        if (g_optMeleeStyle < 0 || g_optMeleeStyle > 1) g_optMeleeStyle = MELEE_STYLE_MUZZLE_STRIKE;
+    }
     g_optShowPanel     = GetPrivateProfileIntW(L"General", L"show_panel",     0, g_iniPath) != 0;
 
     if (g_optGlobalPrimary < 0 || g_optGlobalPrimary > 2) g_optGlobalPrimary = STANCE_HIGH_READY;
@@ -585,6 +632,8 @@ static void save_settings(void) {
     swprintf(buf, 32, L"%d", g_optKeepReadyVk);
     WritePrivateProfileStringW(L"General", L"keep_ready_vk", buf, g_iniPath);
     WritePrivateProfileStringW(L"General", L"keep_ready_global", g_optKeepReadyGlob ? L"1" : L"0", g_iniPath);
+    swprintf(buf, 32, L"%d", g_optMeleeStyle);
+    WritePrivateProfileStringW(L"General", L"melee_style", buf, g_iniPath);
     WritePrivateProfileStringW(L"General", L"show_panel", g_optShowPanel ? L"1" : L"0", g_iniPath);
 }
 
@@ -649,7 +698,8 @@ static void apply_anim_speed_to_clips(void) {
     float spd = get_active_anim_speed();
     g_appliedAnimSpeed = spd;
     if (g_offAnimInfoSpeed >= 0) {
-        for (int c = 0; c < CLIP_COUNT; ++c) {
+        /* Only speed-scale stance/transition/sprint clips; keep melee strikes 1.0x so Event frame="7" stays synced to meleeActionTimeMsec */
+        for (int c = 0; c < CLIP_SPEED_SCALED_COUNT; ++c) {
             if (!g_clips[c]) continue;
             uint8_t* info = (uint8_t*)g_clips[c];
             float baseSpd = g_clipBaseSpeed[c];
@@ -682,7 +732,7 @@ static void apply_anim_speed_to_clips(void) {
             if (!items[k]) continue;
             const char* rname = (const char*)((const uint8_t*)items[k] + g_offRunAnimName + g_offStaticStrBuf);
             if (!rname || strncmp(rname, "hr_", 3) != 0) continue;
-            for (int c = 0; c < CLIP_COUNT; ++c) {
+            for (int c = 0; c < CLIP_SPEED_SCALED_COUNT; ++c) {
                 if (strcmp(rname, kClipNames[c]) == 0) {
                     float baseSpd = g_clipBaseSpeed[c];
                     if (fabsf(baseSpd) < 0.01f) baseSpd = 1.0f;
@@ -753,19 +803,25 @@ static int32_t get_game_time_ms(void) {
 }
 
 static bool replay_lookup_state(uint32_t entityId, int32_t timeMs,
-                                int32_t* outPri, int32_t* outPis, bool* outKr, bool* outTs, uint8_t* outOvr) {
+                                int32_t* outPri, int32_t* outPis, bool* outKr, bool* outTs, uint8_t* outOvr,
+                                int32_t* outMs, int32_t* outMeleeFromReady) {
     if (!g_playHasData) return false;
     int32_t pri = (int32_t)g_playHeader.globalPrimary;
     int32_t pis = (int32_t)g_playHeader.globalPistol;
     bool    kr  = (g_playHeader.globalKeepReady != 0);
     bool    ts  = (g_playHeader.globalTacSprint != 0);
     uint8_t ovr = EQP_OVR_NONE;
+    int32_t ms  = (g_playHeader.globalMeleeStyle == 1) ? MELEE_STYLE_VANILLA
+                : (g_playHeader.globalMeleeStyle == 2) ? MELEE_STYLE_MUZZLE_STRIKE
+                : (int32_t)g_optMeleeStyle;
+    int32_t mfr = -1; /* -1 = not explicitly latched in replay */
     if (!g_playHeader.masterEnabled) {
         pri = STANCE_LOW_READY;
         pis = PISTOL_LOW_READY;
         kr  = false;
         ts  = false;
         ovr = EQP_OVR_NONE;
+        ms  = MELEE_STYLE_VANILLA;
     } else {
         for (uint32_t i = 0; i < g_playCount; ++i) {
             if (g_playEvents[i].timeMs > timeMs) break; /* chronologically sorted */
@@ -775,6 +831,11 @@ static bool replay_lookup_state(uint32_t entityId, int32_t timeMs,
             kr  = (g_playEvents[i].keepReady != 0);
             ts  = (g_playEvents[i].tacSprint != 0);
             ovr = g_playEvents[i].eqpOvr;
+            if (g_playEvents[i].meleeStyle == 1) ms = MELEE_STYLE_VANILLA;
+            else if (g_playEvents[i].meleeStyle == 2) ms = MELEE_STYLE_MUZZLE_STRIKE;
+            if ((g_playEvents[i].meleeFlags & 0x01u) != 0u) {
+                mfr = ((g_playEvents[i].meleeFlags & 0x02u) != 0u) ? 1 : 0;
+            }
         }
     }
     if (outPri) *outPri = pri;
@@ -782,6 +843,8 @@ static bool replay_lookup_state(uint32_t entityId, int32_t timeMs,
     if (outKr)  *outKr  = kr;
     if (outTs)  *outTs  = ts;
     if (outOvr) *outOvr = ovr;
+    if (outMs)  *outMs  = ms;
+    if (outMeleeFromReady) *outMeleeFromReady = mfr;
     return true;
 }
 
@@ -899,15 +962,19 @@ static TrackedUnit* find_or_track_unit(const void* human) {
     u->stance            = STANCE_INHERIT;
     u->keepReadyMode     = -1;
     u->tacSprintMode     = -1;
+    u->prevOrigEqpState  = -1;
     u->lastSentPrimary   = -99;
     u->lastSentPistol    = -99;
-    u->lastSentKeepReady = -99;
-    u->lastSentTacSprint = -99;
-    u->lastRecPri        = -99;
-    u->lastRecPis        = -99;
-    u->lastRecKr         = -99;
-    u->lastRecTs         = -99;
-    u->lastRecOvr        = -99;
+    u->lastSentKeepReady  = -99;
+    u->lastSentTacSprint  = -99;
+    u->lastSentMeleeStyle = -99;
+    u->lastRecPri         = -99;
+    u->lastRecPis         = -99;
+    u->lastRecKr          = -99;
+    u->lastRecTs          = -99;
+    u->lastRecOvr         = -99;
+    u->lastRecMs          = -99;
+    u->lastRecMf          = -99;
     u->lastPlayPri       = -99;
     u->lastPlayPis       = -99;
     u->lastPlayKr        = -99;
@@ -1014,7 +1081,7 @@ static void scan_friendly_units_from_pool(void* gameClient) {
 static bool is_keep_ready_active_for_human(const void* human, const TrackedUnit* u) {
     if (u && is_replay_active() && g_playHasData) {
         bool kr = false;
-        replay_lookup_state(u->entityId, get_game_time_ms(), NULL, NULL, &kr, NULL, NULL);
+        replay_lookup_state(u->entityId, get_game_time_ms(), NULL, NULL, &kr, NULL, NULL, NULL, NULL);
         return kr;
     }
     if (u && coop_is_multiplayer() && !can_local_control(human)) {
@@ -1035,7 +1102,7 @@ static bool is_tac_sprint_active_for_human(const void* human) {
     TrackedUnit* u = find_or_track_unit(human);
     if (u && is_replay_active() && g_playHasData) {
         bool ts = false;
-        replay_lookup_state(u->entityId, get_game_time_ms(), NULL, NULL, NULL, &ts, NULL);
+        replay_lookup_state(u->entityId, get_game_time_ms(), NULL, NULL, NULL, &ts, NULL, NULL, NULL);
         return ts;
     }
     if (u && coop_is_multiplayer() && !can_local_control(human)) {
@@ -1235,7 +1302,8 @@ static void apply_immediate_ready_pose(void* human, bool toReady) {
         strstr(cur, "crouch") != NULL || strstr(cur, "sprint") != NULL ||
         strstr(cur, "walk") != NULL || strstr(cur, "run") != NULL ||
         strstr(cur, "reload") != NULL || strstr(cur, "fire") != NULL ||
-        strstr(cur, "change") != NULL) {
+        strstr(cur, "change") != NULL || strstr(cur, "melee") != NULL ||
+        strstr(cur, "_hit") != NULL) {
         return;
     }
     g_inRefresh = true;
@@ -1247,7 +1315,7 @@ static int32_t get_effective_primary_stance(const void* human) {
     TrackedUnit* u = find_or_track_unit(human);
     if (u && is_replay_active() && g_playHasData) {
         int32_t pri = STANCE_LOW_READY;
-        replay_lookup_state(u->entityId, get_game_time_ms(), &pri, NULL, NULL, NULL, NULL);
+        replay_lookup_state(u->entityId, get_game_time_ms(), &pri, NULL, NULL, NULL, NULL, NULL, NULL);
         return pri;
     }
     if (u && coop_is_multiplayer() && !can_local_control(human)) {
@@ -1262,7 +1330,7 @@ static int32_t get_effective_pistol_stance(const void* human) {
     TrackedUnit* u = find_or_track_unit(human);
     if (u && is_replay_active() && g_playHasData) {
         int32_t pis = PISTOL_LOW_READY;
-        replay_lookup_state(u->entityId, get_game_time_ms(), NULL, &pis, NULL, NULL, NULL);
+        replay_lookup_state(u->entityId, get_game_time_ms(), NULL, &pis, NULL, NULL, NULL, NULL, NULL);
         return pis;
     }
     if (u && coop_is_multiplayer() && !can_local_control(human)) {
@@ -1355,6 +1423,34 @@ static void refresh_all_tracked_units(void) {
     }
 }
 
+static int32_t get_effective_melee_style(const void* human) {
+    TrackedUnit* u = find_or_track_unit(human);
+    if (u && is_replay_active() && g_playHasData) {
+        int32_t ms = MELEE_STYLE_VANILLA;
+        replay_lookup_state(u->entityId, get_game_time_ms(), NULL, NULL, NULL, NULL, NULL, &ms, NULL);
+        return ms;
+    }
+    if (u && coop_is_multiplayer() && !can_local_control(human)) {
+        return u->isRemoteSynced ? u->remoteMeleeStyle : MELEE_STYLE_VANILLA;
+    }
+    if (!g_optMasterEnabled) return MELEE_STYLE_VANILLA;
+    return (int32_t)g_optMeleeStyle;
+}
+
+static bool is_human_using_pistol_animset(const void* human) {
+    if (!human || g_offEntityAnimSet < 0 || g_offAnimSetName < 0 || g_offHashedStrPtr < 0) {
+        return false;
+    }
+    const void* animSet = *(const void* const*)((const uint8_t*)human + g_offEntityAnimSet);
+    if (!animSet) return false;
+    const char* setName = *(const char* const*)((const uint8_t*)animSet + g_offAnimSetName + g_offHashedStrPtr);
+    if (!setName || !setName[0]) return false;
+    if (strncmp(setName, "pistol", 6) == 0 && strstr(setName, "shield") == NULL) {
+        return true;
+    }
+    return false;
+}
+
 /* --- Core animation clip remapping --- */
 
 static const void* remap_anim_info(void* human, const char* handle, const void* origInfo) {
@@ -1372,6 +1468,36 @@ static const void* remap_anim_info(void* human, const char* handle, const void* 
 
     const char* name = get_anim_info_name(origInfo);
     if (!name || !name[0]) return origInfo;
+
+    /* Muzzle Strike Variations: intercept rifle_character_hit (shared by rifle & pistol sets;
+     * pistol_shield_character_hit and melee_character_hit_* / knife swings are left untouched). */
+    if (strcmp(name, "rifle_character_hit") == 0) {
+        if (get_effective_melee_style(human) != MELEE_STYLE_MUZZLE_STRIKE) return origInfo;
+        TrackedUnit* u = find_or_track_unit(human);
+        bool fromReady = u ? u->meleeFromReady : false;
+        if (u && is_replay_active() && g_playHasData) {
+            int32_t mfr = -1;
+            replay_lookup_state(u->entityId, get_game_time_ms(), NULL, NULL, NULL, NULL, NULL, NULL, &mfr);
+            if (mfr >= 0) fromReady = (mfr != 0);
+        }
+        if (is_human_using_pistol_animset(human)) {
+            if (fromReady) {
+                int32_t pst = get_effective_pistol_stance(human);
+                int clipIdx = (pst == PISTOL_HIGH_READY) ? CLIP_PISTOL_MELEE_HR : CLIP_PISTOL_MELEE_LR;
+                return g_clips[clipIdx] ? g_clips[clipIdx] : origInfo;
+            }
+            return g_clips[CLIP_PISTOL_MELEE_AIM] ? g_clips[CLIP_PISTOL_MELEE_AIM] : origInfo;
+        } else {
+            if (fromReady) {
+                int32_t rst = get_effective_primary_stance(human);
+                int clipIdx = CLIP_RIFLE_MELEE_LR;
+                if (rst == STANCE_HIGH_READY) clipIdx = CLIP_RIFLE_MELEE_HR;
+                else if (rst == STANCE_HIGH_PORT) clipIdx = CLIP_RIFLE_MELEE_HP;
+                return g_clips[clipIdx] ? g_clips[clipIdx] : origInfo;
+            }
+            return g_clips[CLIP_RIFLE_MELEE_AIM] ? g_clips[CLIP_RIFLE_MELEE_AIM] : origInfo;
+        }
+    }
 
     /* Rifle / Shotgun / SMG / PDW (primary OR secondary PDW!) */
     if (strncmp(name, "rifle_character_", 16) == 0) {
@@ -1554,16 +1680,85 @@ static int hook_on_new_state_pre(DK2ML_Regs* regs, void* user) {
         u->holdingGuarded = false;
         u->transUntilMs = 0;
         u->contactUntilMs = 0;
+        u->meleeInProgress = false;
+        u->meleeFromReady = false;
+        u->lastMeleeEndMs = 0;
+        u->prevOrigEqpState = -1;
         u->lastStatePacketMs = now;
     }
     u->lastGameTimeMs = now;
     u->lastStatePacketMs = now;
 
+    /* Detect active melee command (HUMAN_CMD_MELEE) BEFORE any equipment-state override!
+     * ProcessCmdMeleeAttack calls InstantGuardEquippedWeapon(), so equippedItemState is
+     * FIREARM_STATE_GUARDED while meleeing — latching here preserves the true pre-melee stance. */
+    int32_t curCmd = (g_offStateCommand >= 0) ? *(const int32_t*)(state + g_offStateCommand) : -1;
+    bool isMeleeCmd = (g_cmdMelee >= 0 && curCmd == g_cmdMelee);
+    if (isMeleeCmd) {
+        if (!u->meleeInProgress) {
+            u->meleeInProgress = true;
+            if (replayDataActive) {
+                int32_t mfr = -1;
+                replay_lookup_state(u->entityId, now, NULL, NULL, NULL, NULL, NULL, NULL, &mfr);
+                if (mfr >= 0) {
+                    u->meleeFromReady = (mfr != 0);
+                } else {
+                    uint8_t prevOvr = EQP_OVR_NONE;
+                    replay_lookup_state(u->entityId, now > 60 ? now - 60 : 0, NULL, NULL, NULL, NULL, &prevOvr, NULL, NULL);
+                    u->meleeFromReady = (prevOvr != EQP_OVR_NONE) ||
+                                        (u->prevOrigEqpState == g_eqpFirearmGuarded) ||
+                                        u->holdingGuarded;
+                }
+            } else {
+                bool directCtrl = is_dwc_active_for_human(human);
+                bool keepReady  = is_keep_ready_active_for_human(human, u);
+                bool aimOrder   = (!directCtrl) && ru_has_active_aim_order(u->entityId);
+                bool wasRaisingFromReady = (!u->transToGuarded && now < u->transUntilMs);
+                bool wasReadyUp = (keepReady && !directCtrl && !aimOrder &&
+                                   (u->holdingGuarded || wasRaisingFromReady));
+                bool wasWalkingGuarded = (!keepReady && !directCtrl && !aimOrder &&
+                                          u->prevOrigEqpState == g_eqpFirearmGuarded);
+                u->meleeFromReady = (wasReadyUp || wasWalkingGuarded);
+            }
+        }
+        u->lastMeleeEndMs = now;
+        u->holdingGuarded = false;
+        u->transToGuarded = false;
+        u->transUntilMs = 0;
+        u->curEqpOvr = EQP_OVR_NONE;
+        if (!replaying && !is_dwc_active_for_human(human)) {
+            int32_t delayMs = (int32_t)lroundf(clamp_ready_delay(g_optReadyDelaySec) * 1000.0f);
+            u->contactUntilMs = now + delayMs;
+            replay_record_unit_event(u, human, now);
+        }
+        return DK2ML_CALL_ORIGINAL;
+    }
+    u->meleeInProgress = false;
+    u->prevOrigEqpState = origState;
+
+    /* Immediately after a muzzle strike ends, all 7 custom strike clips recover directly into
+     * shouldered aiming pose (idle_aim). Suppress the server's phantom GUARDED_TO_READIED
+     * (raiseweapon) caused by ProcessCmdMeleeAttack's InstantGuardEquippedWeapon() so the
+     * trooper flows seamlessly straight into Look-At / aiming / firing without snapping! */
+    if (get_effective_melee_style(human) == MELEE_STYLE_MUZZLE_STRIKE &&
+        u->lastMeleeEndMs > 0 && (now - u->lastMeleeEndMs) <= 450 &&
+        origState == g_eqpFirearmGuardedToReadied) {
+        u->holdingGuarded = false;
+        u->transToGuarded = false;
+        u->transUntilMs = 0;
+        u->curEqpOvr = EQP_OVR_NONE;
+        if (!replaying) replay_record_unit_event(u, human, now);
+        regs->scratch[0] = (uint64_t)(uintptr_t)pEqpState;
+        regs->scratch[1] = (uint64_t)(uint32_t)origState;
+        *pEqpState = g_eqpFirearmReadied;
+        return DK2ML_CALL_ORIGINAL;
+    }
+
     /* If replaying a mission recorded with Ready Up v1.6.1+, replay the exact recorded
      * equipment state override (frame-accurate even across slow-mo, pause, and scrubbing!). */
     if (replayDataActive) {
         uint8_t ovr = EQP_OVR_NONE;
-        replay_lookup_state(u->entityId, now, NULL, NULL, NULL, NULL, &ovr);
+        replay_lookup_state(u->entityId, now, NULL, NULL, NULL, NULL, &ovr, NULL, NULL);
         if (ovr != EQP_OVR_NONE) {
             bool isReadied = (origState == g_eqpFirearmReadied || origState == g_eqpFirearmGuardedToReadied);
             if (isReadied) {
@@ -1959,35 +2154,40 @@ static void coop_sync_broadcast_owned(void* gameClient, bool forceAll) {
         int32_t pis = get_effective_pistol_stance(h);
         int32_t kr  = is_keep_ready_active(u) ? 1 : 0;
         int32_t ts  = is_tac_sprint_active_local(u) ? 1 : 0;
+        int32_t ms  = g_optMasterEnabled ? (int32_t)g_optMeleeStyle : MELEE_STYLE_VANILLA;
 
         if (!sendAll &&
             u->lastSentPrimary == pri &&
             u->lastSentPistol == pis &&
             u->lastSentKeepReady == kr &&
-            u->lastSentTacSprint == ts) {
+            u->lastSentTacSprint == ts &&
+            u->lastSentMeleeStyle == ms) {
             continue;
         }
 
         char msg[COOP_MSG_LEN];
-        snprintf(msg, sizeof(msg), "\x01HS%u,%d,%d,%d,%d", u->entityId, (int)pri, (int)pis, (int)kr, (int)ts);
+        snprintf(msg, sizeof(msg), "\x01HS%u,%d,%d,%d,%d,%d", u->entityId, (int)pri, (int)pis, (int)kr, (int)ts, (int)ms);
         coop_queue_msg(msg);
-        u->lastSentPrimary   = pri;
-        u->lastSentPistol    = pis;
-        u->lastSentKeepReady = kr;
-        u->lastSentTacSprint = ts;
+        u->lastSentPrimary    = pri;
+        u->lastSentPistol     = pis;
+        u->lastSentKeepReady  = kr;
+        u->lastSentTacSprint  = ts;
+        u->lastSentMeleeStyle = ms;
     }
 }
 
 static void coop_handle_packet(const char* pkt) {
     if (!pkt || pkt[0] != '\x01' || pkt[1] != 'H' || pkt[2] != 'S') return;
     unsigned int eid = 0;
-    int pri = 0, pis = 0, kr = 0, ts = 0;
-    int n = sscanf(pkt + 3, "%u,%d,%d,%d,%d", &eid, &pri, &pis, &kr, &ts);
+    int pri = 0, pis = 0, kr = 0, ts = 0, ms = g_optMeleeStyle;
+    int n = sscanf(pkt + 3, "%u,%d,%d,%d,%d,%d", &eid, &pri, &pis, &kr, &ts, &ms);
     if (n < 4) return;
     if (n < 5) ts = 0;
+    if (n < 6) ms = g_optMeleeStyle;
     if (eid == 0 || eid >= ENTITY_POOL_CAP) return;
     if (pri < 0 || pri > 2) pri = STANCE_LOW_READY;
     if (pis < 0 || pis > 1) pis = PISTOL_LOW_READY;
+    if (ms < 0 || ms > 1)   ms  = MELEE_STYLE_VANILLA;
 
     void* gc = g_ppGameClient ? *g_ppGameClient : NULL;
     if (!gc) return;
@@ -2000,12 +2200,14 @@ static void coop_handle_packet(const char* pkt) {
     if (!u) return;
 
     bool tsBool = (ts != 0);
-    bool changed = (!u->isRemoteSynced || u->remotePrimary != pri || u->remotePistol != pis || u->remoteTacSprint != tsBool);
-    u->isRemoteSynced  = true;
-    u->remotePrimary   = pri;
-    u->remotePistol    = pis;
-    u->remoteKeepReady = (kr != 0);
-    u->remoteTacSprint = tsBool;
+    bool changed = (!u->isRemoteSynced || u->remotePrimary != pri || u->remotePistol != pis ||
+                    u->remoteTacSprint != tsBool || u->remoteMeleeStyle != ms);
+    u->isRemoteSynced   = true;
+    u->remotePrimary    = pri;
+    u->remotePistol     = pis;
+    u->remoteKeepReady  = (kr != 0);
+    u->remoteTacSprint  = tsBool;
+    u->remoteMeleeStyle = ms;
 
     if (changed) {
         refresh_unit_pose_if_ready(h);
@@ -2311,6 +2513,18 @@ static void draw_in_mission_panel(void* gameClient) {
         }
     }
 
+    /* Melee Strike style selector (Vanilla vs Muzzle Strike) */
+    g_igText("Melee Strike");
+    g_igSameLine(135.0f, 0.0f);
+    {
+        int d = draw_stepper_selector("gmel", kMeleeStyleLabels[g_optMeleeStyle]);
+        if (d != 0) {
+            g_optMeleeStyle = (g_optMeleeStyle + d + 2) % 2;
+            save_settings();
+            g_coopForceBroadcast = true;
+        }
+    }
+
     /* Animation Speed slider */
     g_igText("Anim Speed");
     g_igSameLine(135.0f, 0.0f);
@@ -2495,26 +2709,33 @@ static void replay_record_unit_event(TrackedUnit* u, const void* human, int32_t 
     int32_t kr  = is_keep_ready_active_for_human(human, u) ? 1 : 0;
     int32_t ts  = is_tac_sprint_active_for_human(human) ? 1 : 0;
     int32_t ovr = (int32_t)u->curEqpOvr;
+    int32_t ms  = (get_effective_melee_style(human) == MELEE_STYLE_MUZZLE_STRIKE) ? 2 : 1;
+    int32_t mf  = u->meleeInProgress ? (u->meleeFromReady ? 3 : 1) : 0;
 
     if (u->lastRecPri == pri && u->lastRecPis == pis &&
-        u->lastRecKr == kr && u->lastRecTs == ts && u->lastRecOvr == ovr) {
+        u->lastRecKr == kr && u->lastRecTs == ts && u->lastRecOvr == ovr &&
+        u->lastRecMs == ms && u->lastRecMf == mf) {
         return;
     }
     ReplayEvent* ev = &g_recEvents[g_recCount++];
-    ev->timeMs    = nowMs;
-    ev->entityId  = u->entityId;
-    ev->priStance = (uint8_t)pri;
-    ev->pisStance = (uint8_t)pis;
-    ev->keepReady = (uint8_t)kr;
-    ev->tacSprint = (uint8_t)ts;
-    ev->eqpOvr    = (uint8_t)ovr;
-    ev->pad[0] = ev->pad[1] = ev->pad[2] = 0;
+    ev->timeMs     = nowMs;
+    ev->entityId   = u->entityId;
+    ev->priStance  = (uint8_t)pri;
+    ev->pisStance  = (uint8_t)pis;
+    ev->keepReady  = (uint8_t)kr;
+    ev->tacSprint  = (uint8_t)ts;
+    ev->eqpOvr     = (uint8_t)ovr;
+    ev->meleeStyle = (uint8_t)ms;
+    ev->meleeFlags = (uint8_t)mf;
+    ev->pad        = 0;
 
     u->lastRecPri = pri;
     u->lastRecPis = pis;
     u->lastRecKr  = kr;
     u->lastRecTs  = ts;
     u->lastRecOvr = ovr;
+    u->lastRecMs  = ms;
+    u->lastRecMf  = mf;
 }
 
 static void replay_record_tick(void* gameClient) {
@@ -2545,7 +2766,7 @@ static void replay_playback_tick(void* gameClient) {
         int32_t pri = 0, pis = 0;
         bool kr = false, ts = false;
         uint8_t ovr = EQP_OVR_NONE;
-        replay_lookup_state(u->entityId, nowMs, &pri, &pis, &kr, &ts, &ovr);
+        replay_lookup_state(u->entityId, nowMs, &pri, &pis, &kr, &ts, &ovr, NULL, NULL);
         int32_t krI  = kr ? 1 : 0;
         int32_t tsI  = ts ? 1 : 0;
         int32_t ovrI = (int32_t)ovr;
@@ -2602,8 +2823,9 @@ static void on_replay_save(DK2ML_ReplayWriter* out, void* user) {
     hdr.globalPrimary   = (uint8_t)g_optGlobalPrimary;
     hdr.globalPistol    = (uint8_t)g_optGlobalPistol;
     hdr.globalTacSprint = g_optTacSprintGlob ? 1 : 0;
-    hdr.globalKeepReady = g_optKeepReadyGlob ? 1 : 0;
-    hdr.animSpeedPct    = (uint16_t)lroundf(clamp_anim_speed(g_optAnimSpeed) * 100.0f);
+    hdr.globalKeepReady  = g_optKeepReadyGlob ? 1 : 0;
+    hdr.globalMeleeStyle = (g_optMeleeStyle == MELEE_STYLE_MUZZLE_STRIKE) ? 2 : 1;
+    hdr.animSpeedPct     = (uint16_t)lroundf(clamp_anim_speed(g_optAnimSpeed) * 100.0f);
     hdr.eventCount      = g_recCount;
 
     if (g_api->ReplayWrite(out, &hdr, sizeof(hdr)) != DK2ML_OK) return;
@@ -2644,6 +2866,7 @@ static void on_replay_load(const void* data, size_t size, void* user) {
 
     if (hdr.globalPrimary > 2) hdr.globalPrimary = STANCE_HIGH_READY;
     if (hdr.globalPistol > 1)  hdr.globalPistol  = PISTOL_HIGH_READY;
+    if (hdr.globalMeleeStyle > 2) hdr.globalMeleeStyle = 0;
     if (hdr.animSpeedPct < 50 || hdr.animSpeedPct > 250) hdr.animSpeedPct = 100;
 
     g_playHeader = hdr;
@@ -2717,7 +2940,9 @@ static bool is_standing_shooting_idle_anim(const char* anim) {
         strstr(anim, "change") != NULL ||
         strstr(anim, "drag") != NULL ||
         strstr(anim, "throw") != NULL ||
-        strstr(anim, "breach") != NULL) {
+        strstr(anim, "breach") != NULL ||
+        strstr(anim, "melee") != NULL ||
+        strstr(anim, "_hit") != NULL) {
         return false;
     }
     return true;
@@ -2739,7 +2964,7 @@ static void keep_ready_live_tick(void* gameClient) {
         bool stateStalled = (now - u->lastStatePacketMs >= 90);
         if (!stateStalled) continue;
 
-        if (is_human_running_reload_anim(h)) {
+        if (u->meleeInProgress || is_human_running_reload_anim(h)) {
             u->holdingGuarded = false;
             u->transToGuarded = false;
             u->transUntilMs = 0;
@@ -3016,6 +3241,17 @@ static void register_options(void) {
 
     memset(&o, 0, sizeof(o));
     o.structSize = sizeof(o);
+    o.type = DK2ML_OPTION_CHOICE;
+    o.label = "Melee Strike Style";
+    o.tooltip = "Choose between Vanilla buttstroke or stance-matched CQB Muzzle Strike variations (Low Ready, High Ready, High Port, Pistol, and Aiming Muzzle Thump).";
+    o.value = &g_optMeleeStyle;
+    o.choices = kMeleeStyleLabels;
+    o.choiceCount = 2;
+    o.onChange = on_option_changed;
+    g_api->AddOption(&o);
+
+    memset(&o, 0, sizeof(o));
+    o.structSize = sizeof(o);
     o.type = DK2ML_OPTION_BUTTON;
     o.label = "Reset All Per-Unit Overrides";
     o.tooltip = "Clears all saved individual unit stance, Keep Ready, and Tactical Sprint overrides so every unit follows the global settings.";
@@ -3158,6 +3394,15 @@ static bool resolve_all(void) {
     g_offStateSprinting     = g_api->GetFieldOffset("sHumanState", "sprinting");
     g_offStateBlindfire     = g_api->GetFieldOffset("sHumanState", "usingBlindfire");
     g_offStateJustFired     = g_api->GetFieldOffset("sHumanState", "justFiredWeapon");
+    g_offStateCommand       = g_api->GetFieldOffset("sHumanState", "command");
+    g_offEntityAnimSet      = g_api->GetFieldOffset("Entity_Client", "m_pAnimSet");
+    g_offAnimSetName        = g_api->GetFieldOffset("sAnimationSet", "name");
+    {
+        int64_t eMelee = -1;
+        if (g_api->GetEnumValue("eHumanCommand", "HUMAN_CMD_MELEE", &eMelee) == DK2ML_OK) {
+            g_cmdMelee = (int32_t)eMelee;
+        }
+    }
 
     /* Wall-barrel raycast bindings (optional; graceful fallback to losBlockerId) */
     tmp = g_api->ResolveSymbol("?RaycastClosestHit@CollisionWorld@@QEBA_NAEBUsRaycastParams@1@AEAUsRaycastResult@1@@Z");

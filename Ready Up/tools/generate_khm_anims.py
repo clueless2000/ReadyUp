@@ -339,8 +339,8 @@ def build_prop_target(pos, pitch_deg, yaw_deg, roll_deg):
       Local +Y = weapon top     (starts along world +Y)
       Local +Z = weapon right   (starts along world -X)
     pitch_deg > 0 raises muzzle UP (+Y).
-    yaw_deg > 0 turns muzzle LEFT (+X, across chest).
-    roll_deg > 0 cants weapon top inboard/left.
+    yaw_deg > 0 turns muzzle LEFT (+X, across chest); yaw_deg < 0 turns muzzle RIGHT (-X, outboard).
+    roll_deg > 0 cants weapon top outboard/right (-X, away from face/NVGs).
     """
     q_base = q_from_basis((0.0, 0.0, 1.0), (0.0, 1.0, 0.0), (-1.0, 0.0, 0.0))
     q_yaw = q_from_axis_angle((0.0, 1.0, 0.0), yaw_deg)
@@ -457,7 +457,9 @@ def generate_stance_set(z, parents, bone_order, prop_ref_anim, prefix, base_aim_
     for f in range(1, nf):  # frame 0 stays exact native aim_anim frame 0!
         u = f / float(nf - 1)
         t = u * u * (3.0 - 2.0 * u)  # smoothstep
-        p_t = v_lerp(aim_prop_p0, tgt_prop_p, t)
+        arc = math.sin(math.pi * u)
+        # Subtle outboard/downward mid-arc keeps optics/PEQ clear of flipped-down NVGs during ADS->Ready/Port transition
+        p_t = v_add(v_lerp(aim_prop_p0, tgt_prop_p, t), (-0.025 * arc, -0.025 * arc, +0.035 * arc))
         q_t = q_slerp(aim_prop_q0, tgt_prop_q, t)
         rp_t = v_norm(v_lerp(aim_r_pole, v_norm(r_pole), t))
         lp_t = v_norm(v_lerp(aim_l_pole, v_norm(l_pole), t))
@@ -492,11 +494,20 @@ def generate_stance_set(z, parents, bone_order, prop_ref_anim, prefix, base_aim_
             for f in range(walk_out["nframes"]):
                 walk_out["tr"][b_idx][f] = [src[0], src[1], src[2]]
 
+    chest0 = v_mul(v_add(wp0["Bip001 R UpperArm"], wp0["Bip001 L UpperArm"]), 0.5)
+    head0 = wp0["Bip001 Head"]
     for f in range(walk_out["nframes"]):
         wpf, _ = compute_fk(walk_out["bones"], walk_out["tr"], f, parents, bone_order)
-        delta_spine = v_sub(wpf["Bip001 Spine1"], spine0)
-        # Keep weapon steady horizontally while gently following vertical walk bob
-        bob = (delta_spine[0] * 0.35, delta_spine[1] * 0.75, delta_spine[2] * 0.35)
+        chest_f = v_mul(v_add(wpf["Bip001 R UpperArm"], wpf["Bip001 L UpperArm"]), 0.5)
+        delta_chest = v_sub(chest_f, chest0)
+        delta_head = v_sub(wpf["Bip001 Head"], head0)
+        # Follow torso forward walk lean 100% (so NVGs & shoulders keep the exact same clearance
+        # and arm reach as idle), while damping lateral X sway for a steady muzzle.
+        bob = (
+            delta_chest[0] * 0.40,
+            min(delta_chest[1] * 0.90, delta_head[1] * 0.90),
+            max(delta_chest[2], delta_head[2]),
+        )
         apply_pose_to_frame(
             walk_out, f, ref_offsets, parents, bone_order,
             v_add(tgt_prop_p, bob), tgt_prop_q, r_pole, l_pole, ref_hand_local
@@ -601,39 +612,191 @@ def generate_tac_sprint(z, parents, bone_order, prop_ref_anim, out_name, base_ai
           f"| R_El=({wp_c['Bip001 R Forearm'][0]:+.2f},{wp_c['Bip001 R Forearm'][1]:+.2f},{wp_c['Bip001 R Forearm'][2]:+.2f}) "
           f"L_Ha=({wp_c['Bip001 L Hand'][0]:+.2f},{wp_c['Bip001 L Hand'][1]:+.2f},{wp_c['Bip001 L Hand'][2]:+.2f})")
 
+def apply_torso_lunge(anim, frame_idx, parents, bone_order, lean_deg, twist_deg):
+    """
+    Apply dynamic forward upper-torso lunge (world +X pitch) and right-shoulder
+    punch drive (world +Y yaw) split across Spine (45%) and Spine1 (55%), while
+    counter-rotating Neck so the operator's head/eyes stay locked straight ahead.
+    """
+    if abs(lean_deg) < 1e-4 and abs(twist_deg) < 1e-4:
+        return
+    bones = anim["bones"]
+    tr = anim["tr"]
+    name_to_i = {bn: i for i, (_, bn) in enumerate(bones)}
+
+    def rot_bone_world(bone_name, d_lean, d_twist):
+        if bone_name not in name_to_i:
+            return
+        idx = name_to_i[bone_name]
+        par_id = parents.get(bone_name, -1)
+        par_name = bone_order[par_id][2] if 0 <= par_id < len(bone_order) else None
+        _, wq = compute_fk(bones, tr, frame_idx, parents, bone_order)
+        if par_name not in wq or bone_name not in wq:
+            return
+        # World +X positive rotation pitches +Y (up) toward +Z (forward)
+        dq_lean = q_from_axis_angle((1.0, 0.0, 0.0), d_lean)
+        # World +Y positive rotation turns right shoulder (-X) forward (+Z)
+        dq_twist = q_from_axis_angle((0.0, 1.0, 0.0), d_twist)
+        dq = q_norm(q_mul(dq_twist, dq_lean))
+        new_wq = q_norm(q_mul(dq, wq[bone_name]))
+        tr[idx][frame_idx][0] = q_norm(q_mul(q_conj(wq[par_name]), new_wq))
+
+    rot_bone_world("Bip001 Spine",  lean_deg * 0.45, twist_deg * 0.40)
+    rot_bone_world("Bip001 Spine1", lean_deg * 0.55, twist_deg * 0.60)
+    # Keep head & eyes level and locked forward on target
+    rot_bone_world("Bip001 Neck",  -lean_deg * 0.85, -twist_deg * 0.80)
+
+
+def extract_elbow_pole(wp_map, side):
+    sh = wp_map[f"Bip001 {side} UpperArm"]
+    el = wp_map[f"Bip001 {side} Forearm"]
+    ha = wp_map[f"Bip001 {side} Hand"]
+    d = v_norm(v_sub(ha, sh))
+    v = v_sub(el, sh)
+    perp = v_sub(v, v_mul(d, v_dot(v, d)))
+    return v_norm(perp) if v_len(perp) > 1e-4 else (0.0, -1.0, 0.0)
+
+
+def generate_muzzle_strike(z, parents, bone_order, prop_ref_anim, out_name,
+                           base_aim_rel, base_hit_rel,
+                           keyframes, end_exact_aim=True, start_exact_anim_rel=None):
+    """
+    Generate a 21-frame (0.6667s, <Event frame="7"/>) CQB muzzle-strike .khm animation.
+      - keyframes: list of tuples
+        (frame, prop_pos, prop_q, lean_deg, twist_deg, r_pole, l_pole, ease_mode)
+        where frame spans 0..20 and ease_mode in ("smooth", "snap_in", "snap_out").
+      - Frame 0 matches the starting stance cleanly; Frame 7-8 is the impact apex;
+        Frame 20 returns cleanly to aiming pose (base_aim_rel frame 0).
+    """
+    aim_anim = read_khm(z, base_aim_rel)
+    hit_template = read_khm(z, base_hit_rel)
+    start_anim = read_khm(z, start_exact_anim_rel) if start_exact_anim_rel else None
+
+    out_anim = clone_anim(hit_template)
+    nf = out_anim["nframes"]
+    assert nf == 21, f"Expected 21 frames for {base_hit_rel}, got {nf}"
+
+    aim_name_to_i = {bn: i for i, (_, bn) in enumerate(aim_anim["bones"])}
+    start_name_to_i = {bn: i for i, (_, bn) in enumerate(start_anim["bones"])} if start_anim else None
+
+    # Initialize every frame to clean aim_anim frame 0 neutral body/finger posture
+    for b_idx, (_, bn) in enumerate(out_anim["bones"]):
+        if bn in aim_name_to_i:
+            src = aim_anim["tr"][aim_name_to_i[bn]][0]
+            for f in range(nf):
+                out_anim["tr"][b_idx][f] = [src[0], src[1], src[2]]
+
+    ref_offsets, _, _ = get_hand_offsets_in_prop(aim_anim, 0, parents, bone_order)
+    ref_hand_local = {
+        "R": aim_anim["tr"][aim_name_to_i["Bip001 R Hand"]][0][0],
+        "L": aim_anim["tr"][aim_name_to_i["Bip001 L Hand"]][0][0],
+    }
+
+    max_err = 0.0
+    apex_info = None
+
+    for f in range(nf):
+        if f == 0 and start_anim is not None:
+            for b_idx, (_, bn) in enumerate(out_anim["bones"]):
+                if bn in start_name_to_i:
+                    src = start_anim["tr"][start_name_to_i[bn]][0]
+                    out_anim["tr"][b_idx][0] = [src[0], src[1], src[2]]
+            continue
+        if f == nf - 1 and end_exact_aim:
+            # Frame 20 stays exact native aim_anim frame 0 for 0.0 deg post-strike seam
+            continue
+
+        # Locate surrounding keyframes
+        k0 = keyframes[0]
+        k1 = keyframes[-1]
+        for idx in range(len(keyframes) - 1):
+            if keyframes[idx][0] <= f <= keyframes[idx + 1][0]:
+                k0 = keyframes[idx]
+                k1 = keyframes[idx + 1]
+                break
+
+        span = max(1, k1[0] - k0[0])
+        u = max(0.0, min(1.0, (f - k0[0]) / float(span)))
+        mode = k1[7]
+        if mode == "snap_in":
+            # Explosive punch acceleration into apex
+            t = 1.0 - (1.0 - u) * (1.0 - u) * (1.0 - u)
+        elif mode == "snap_out":
+            # Crisp recoil / chamber load
+            t = u * u * (2.0 - u)
+        else:
+            t = u * u * (3.0 - 2.0 * u)
+
+        pos   = v_lerp(k0[1], k1[1], t)
+        q     = q_slerp(k0[2], k1[2], t)
+        lean  = k0[3] + (k1[3] - k0[3]) * t
+        twist = k0[4] + (k1[4] - k0[4]) * t
+        rp    = v_norm(v_lerp(v_norm(k0[5]), v_norm(k1[5]), t))
+        lp    = v_norm(v_lerp(v_norm(k0[6]), v_norm(k1[6]), t))
+
+        apply_torso_lunge(out_anim, f, parents, bone_order, lean, twist)
+        apply_pose_to_frame(out_anim, f, ref_offsets, parents, bone_order, pos, q, rp, lp, ref_hand_local)
+
+        wp_c, wq_c = compute_fk(out_anim["bones"], out_anim["tr"], f, parents, bone_order)
+        err = v_len(v_sub(wp_c["Prop_R"], pos))
+        if err > max_err:
+            max_err = err
+        if f == 7:
+            ax = q_rot(wq_c["Prop_R"], (1.0, 0.0, 0.0))
+            pa = math.degrees(math.asin(max(-1.0, min(1.0, ax[1]))))
+            ya = math.degrees(math.atan2(ax[0], ax[2]))
+            l_el = wp_c["Bip001 L Forearm"]
+            l_sh = wp_c["Bip001 L UpperArm"]
+            l_ha = wp_c["Bip001 L Hand"]
+            u1 = v_norm(v_sub(l_sh, l_el))
+            u2 = v_norm(v_sub(l_ha, l_el))
+            l_ang = math.degrees(math.acos(max(-1.0, min(1.0, v_dot(u1, u2)))))
+            apex_info = (wp_c["Prop_R"], pa, ya, l_ang, err)
+
+    append_missing_prop_bones(out_anim, prop_ref_anim)
+    write_khm(OUT_DIR / f"{out_name}.khm", out_anim)
+    p7, pa7, ya7, lang7, e7 = apex_info
+    print(f"[OK] {out_name:22s}: f7 Prop=({p7[0]:+.3f},{p7[1]:+.3f},{p7[2]:+.3f}) "
+          f"pitch={pa7:+.1f}deg yaw={ya7:+.1f}deg L_elbow={lang7:.0f}deg f7_err={e7:.4f}m max_err={max_err:.4f}m")
+
+
 def main():
     parents, bone_order = load_bone_parents()
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(DATA_STORE_ZIP) as z:
         prop_ref_anim = read_khm(z, "rifle/idle_low.khm")
-        # 1. Rifle High Ready (compact CQB high ready: stock tucked under armpit/chest,
-        #    muzzle +44 deg UP, +22 deg inward -> compact wall-safe reach, natural wrists)
+        # 1. Rifle High Ready (natural seated-arm CQB high ready: stock comfortably under
+        #    right armpit/ribs, elbows seated at ~99/88 deg, moderate +14 deg outboard cant
+        #    keeps optics & PEQ clear of NVGs by ~10cm+ without looking exaggerated)
         generate_stance_set(
             z, parents, bone_order, prop_ref_anim,
             prefix="rifle_high_ready",
             base_aim_rel="rifle/idle_aim.khm",
             base_walk_rel="rifle/walk_front_low.khm",
             base_lower_rel="rifle/lower_weapon.khm",
-            target_pos=(-0.070, 1.340, 0.240),
-            pitch_deg=44.0,
-            yaw_deg=22.0,
-            roll_deg=8.0,
-            r_pole=(-0.55, -0.78, -0.30),
-            l_pole=(0.38, -0.88, 0.12),
+            target_pos=(-0.140, 1.270, 0.300),
+            pitch_deg=34.0,
+            yaw_deg=5.0,
+            roll_deg=14.0,
+            r_pole=(-0.52, -0.76, -0.38),
+            l_pole=(0.36, -0.90, 0.22),
         )
-        # 2. Rifle High Port (tight sternum tuck, muzzle +64 deg steeply UP -> ultra-compact reach, natural wrists)
+        # 2. Rifle High Port (right-side-of-face vertical high port: positioned outboard along
+        #    the right shoulder/cheek line with +62 deg pitch, -6 deg outboard yaw, and +16 deg
+        #    outboard cant so muzzle/PEQ/optic clear helmet & NVGs along the right side of the
+        #    face while keeping relaxed ~80/88 deg elbows and smooth ADS/reload chaining)
         generate_stance_set(
             z, parents, bone_order, prop_ref_anim,
             prefix="rifle_high_port",
             base_aim_rel="rifle/idle_aim.khm",
             base_walk_rel="rifle/walk_front_low.khm",
             base_lower_rel="rifle/lower_weapon.khm",
-            target_pos=(-0.045, 1.285, 0.220),
-            pitch_deg=64.0,
-            yaw_deg=20.0,
-            roll_deg=10.0,
-            r_pole=(-0.50, -0.82, -0.28),
-            l_pole=(0.45, -0.85, 0.12),
+            target_pos=(-0.200, 1.245, 0.335),
+            pitch_deg=62.0,
+            yaw_deg=-6.0,
+            roll_deg=16.0,
+            r_pole=(-0.50, -0.78, -0.36),
+            l_pole=(0.35, -0.88, 0.30),
         )
         # 3. Pistol High Ready (upper-chest compressed ready below helmet/NVGs, muzzle +22 deg UP)
         generate_stance_set(
@@ -680,6 +843,166 @@ def main():
             pump_y=0.025,
             pump_pitch=6.0,
             pump_yaw=4.0,
+        )
+
+        # --- 6. Muzzle Strike Variations (21 frames / 0.667s, <Event frame="7"/>) ---
+        r_aim_a = read_khm(z, "rifle/idle_aim.khm")
+        r_low_a = read_khm(z, "rifle/idle_low.khm")
+        p_aim_a = read_khm(z, "pistol/idle_aim.khm")
+        p_low_a = read_khm(z, "pistol/idle_low.khm")
+
+        r_aim_wp, r_aim_wq = compute_fk(r_aim_a["bones"], r_aim_a["tr"], 0, parents, bone_order)
+        r_low_wp, r_low_wq = compute_fk(r_low_a["bones"], r_low_a["tr"], 0, parents, bone_order)
+        p_aim_wp, p_aim_wq = compute_fk(p_aim_a["bones"], p_aim_a["tr"], 0, parents, bone_order)
+        p_low_wp, p_low_wq = compute_fk(p_low_a["bones"], p_low_a["tr"], 0, parents, bone_order)
+
+        r_aim_p, r_aim_q = r_aim_wp["Prop_R"], r_aim_wq["Prop_R"]
+        r_low_p, r_low_q = r_low_wp["Prop_R"], r_low_wq["Prop_R"]
+        p_aim_p, p_aim_q = p_aim_wp["Prop_R"], p_aim_wq["Prop_R"]
+        p_low_p, p_low_q = p_low_wp["Prop_R"], p_low_wq["Prop_R"]
+
+        r_aim_rp, r_aim_lp = extract_elbow_pole(r_aim_wp, "R"), extract_elbow_pole(r_aim_wp, "L")
+        r_low_rp, r_low_lp = extract_elbow_pole(r_low_wp, "R"), extract_elbow_pole(r_low_wp, "L")
+        p_aim_rp, p_aim_lp = extract_elbow_pole(p_aim_wp, "R"), extract_elbow_pole(p_aim_wp, "L")
+        p_low_rp, p_low_lp = extract_elbow_pole(p_low_wp, "R"), extract_elbow_pole(p_low_wp, "L")
+
+        r_hr_p, r_hr_q = build_prop_target((-0.140, 1.270, 0.300), 34.0, 5.0, 14.0)
+        r_hp_p, r_hp_q = build_prop_target((-0.200, 1.245, 0.335), 62.0, -6.0, 16.0)
+        p_hr_p, p_hr_q = build_prop_target((-0.030, 1.375, 0.385), 22.0, 5.0, 0.0)
+
+        r_hr_rp, r_hr_lp = (-0.52, -0.76, -0.38), (0.36, -0.90, 0.22)
+        r_hp_rp, r_hp_lp = (-0.50, -0.78, -0.36), (0.35, -0.88, 0.30)
+        p_hr_rp, p_hr_lp = (-0.45, -0.88, -0.15), (0.45, -0.88, -0.15)
+
+        r_punch_rp = (-0.58, -0.76, -0.28)
+        r_punch_lp = (0.30, -0.92, -0.22)
+        p_punch_rp = (-0.48, -0.86, -0.14)
+        p_punch_lp = (0.48, -0.86, -0.14)
+
+        def qt(pitch, yaw, roll):
+            return build_prop_target((0.0, 0.0, 0.0), pitch, yaw, roll)[1]
+
+        # 6a. Rifle Low Ready Muzzle Strike: downward slide wind-up -> explosive upward-forward horizontal punch -> aim
+        generate_muzzle_strike(
+            z, parents, bone_order, prop_ref_anim,
+            out_name="rifle_melee_low_ready",
+            base_aim_rel="rifle/idle_aim.khm",
+            base_hit_rel="rifle/hit_in_face.khm",
+            start_exact_anim_rel="rifle/idle_low.khm",
+            keyframes=[
+                (0,  r_low_p,                 r_low_q,            0.0,  0.0, r_low_rp,   r_low_lp,   "smooth"),
+                (3,  (-0.095, 1.225, 0.215),  qt(-56.0, 10.0, 12.0), -4.0, -5.0, (-0.55, -0.72, -0.42), (0.35, -0.88, 0.28), "snap_out"),
+                (5,  (-0.105, 1.385, 0.385),  qt(-14.0,  3.0,  3.0),  6.0,  3.0, r_punch_rp, r_punch_lp, "snap_in"),
+                (7,  (-0.100, 1.490, 0.545),  qt(  0.0,  0.0,  0.0), 14.0,  8.0, r_punch_rp, r_punch_lp, "snap_in"),
+                (9,  (-0.105, 1.486, 0.525),  qt( +1.0,  0.0,  0.0), 12.0,  6.0, r_punch_rp, r_punch_lp, "smooth"),
+                (14, (-0.116, 1.480, 0.425),  qt(  0.0,  0.0,  0.0),  4.0,  2.0, r_aim_rp,   r_aim_lp,   "smooth"),
+                (20, r_aim_p,                 r_aim_q,            0.0,  0.0, r_aim_rp,   r_aim_lp,   "smooth"),
+            ],
+        )
+
+        # 6b. Rifle High Ready Muzzle Strike: no downward drop; fluid pitch-down from High Ready into horizontal punch -> aim
+        generate_muzzle_strike(
+            z, parents, bone_order, prop_ref_anim,
+            out_name="rifle_melee_high_ready",
+            base_aim_rel="rifle/idle_aim.khm",
+            base_hit_rel="rifle/hit_in_face.khm",
+            keyframes=[
+                (0,  r_hr_p,                  r_hr_q,             0.0,  0.0, r_hr_rp,    r_hr_lp,    "smooth"),
+                (3,  (-0.128, 1.375, 0.315),  qt(+22.0,  3.0,  7.0), -2.0, -4.0, r_hr_rp,    r_hr_lp,    "snap_out"),
+                (5,  (-0.112, 1.462, 0.440),  qt( +5.0,  1.0,  2.0),  7.0,  4.0, r_punch_rp, r_punch_lp, "snap_in"),
+                (7,  (-0.100, 1.500, 0.545),  qt(  0.0,  0.0,  0.0), 14.0,  8.0, r_punch_rp, r_punch_lp, "snap_in"),
+                (9,  (-0.106, 1.494, 0.525),  qt(  0.0,  0.0,  0.0), 11.0,  6.0, r_punch_rp, r_punch_lp, "smooth"),
+                (14, (-0.116, 1.482, 0.425),  qt(  0.0,  0.0,  0.0),  4.0,  2.0, r_aim_rp,   r_aim_lp,   "smooth"),
+                (20, r_aim_p,                 r_aim_q,            0.0,  0.0, r_aim_rp,   r_aim_lp,   "smooth"),
+            ],
+        )
+
+        # 6c. Rifle High Port Muzzle Strike: fluid pitch-down from High Port into straight horizontal punch -> aim
+        generate_muzzle_strike(
+            z, parents, bone_order, prop_ref_anim,
+            out_name="rifle_melee_high_port",
+            base_aim_rel="rifle/idle_aim.khm",
+            base_hit_rel="rifle/hit_in_face.khm",
+            keyframes=[
+                (0,  r_hp_p,                  r_hp_q,             0.0,  0.0, r_hp_rp,    r_hp_lp,    "smooth"),
+                (3,  (-0.162, 1.365, 0.345),  qt(+36.0, -3.0,  8.0), -2.0, -3.0, r_hp_rp,    r_hp_lp,    "snap_out"),
+                (5,  (-0.122, 1.465, 0.450),  qt( +9.0, -1.0,  2.0),  7.0,  4.0, r_punch_rp, r_punch_lp, "snap_in"),
+                (7,  (-0.100, 1.500, 0.545),  qt(  0.0,  0.0,  0.0), 14.0,  8.0, r_punch_rp, r_punch_lp, "snap_in"),
+                (9,  (-0.106, 1.494, 0.525),  qt(  0.0,  0.0,  0.0), 11.0,  6.0, r_punch_rp, r_punch_lp, "smooth"),
+                (14, (-0.116, 1.482, 0.425),  qt(  0.0,  0.0,  0.0),  4.0,  2.0, r_aim_rp,   r_aim_lp,   "smooth"),
+                (20, r_aim_p,                 r_aim_q,            0.0,  0.0, r_aim_rp,   r_aim_lp,   "smooth"),
+            ],
+        )
+
+        # 6d. Rifle Muzzle Strike While Aiming ("Muzzle Thump"): short draw-back w/ subtle dip -> explosive solar-plexus jab -> snap back
+        generate_muzzle_strike(
+            z, parents, bone_order, prop_ref_anim,
+            out_name="rifle_melee_aim",
+            base_aim_rel="rifle/idle_aim.khm",
+            base_hit_rel="rifle/hit_in_face.khm",
+            start_exact_anim_rel="rifle/idle_aim.khm",
+            keyframes=[
+                (0,  r_aim_p,                 r_aim_q,            0.0,  0.0, r_aim_rp,   r_aim_lp,   "smooth"),
+                (3,  (-0.135, 1.425, 0.250),  qt( -7.0,  2.0,  4.0), -5.0, -6.0, (-0.56, -0.78, -0.26), (0.36, -0.90, 0.22), "snap_out"),
+                (5,  (-0.114, 1.448, 0.435),  qt( -2.0,  0.0,  0.0),  8.0,  4.0, r_punch_rp, r_punch_lp, "snap_in"),
+                (7,  (-0.102, 1.458, 0.555),  qt(  0.0,  0.0,  0.0), 16.0,  9.0, r_punch_rp, r_punch_lp, "snap_in"),
+                (9,  (-0.108, 1.462, 0.532),  qt(  0.0,  0.0,  0.0), 13.0,  7.0, r_punch_rp, r_punch_lp, "smooth"),
+                (13, (-0.119, 1.474, 0.415),  qt(  0.0,  0.0,  0.0),  4.0,  2.0, r_aim_rp,   r_aim_lp,   "smooth"),
+                (20, r_aim_p,                 r_aim_q,            0.0,  0.0, r_aim_rp,   r_aim_lp,   "smooth"),
+            ],
+        )
+
+        # 6e. Pistol High Ready Muzzle Strike: compressed 45-deg high ready -> two-handed level horizontal muzzle punch -> aim
+        generate_muzzle_strike(
+            z, parents, bone_order, prop_ref_anim,
+            out_name="pistol_melee_high_ready",
+            base_aim_rel="pistol/idle_aim.khm",
+            base_hit_rel="pistol/hit_in_face.khm",
+            keyframes=[
+                (0,  p_hr_p,                  p_hr_q,             0.0,  0.0, p_hr_rp,    p_hr_lp,    "smooth"),
+                (3,  (-0.036, 1.430, 0.340),  qt(+40.0,  3.0,  0.0), -3.0, -4.0, p_hr_rp,    p_hr_lp,    "snap_out"),
+                (5,  (-0.050, 1.525, 0.590),  qt(+10.0,  1.0,  0.0),  6.0,  3.0, p_punch_rp, p_punch_lp, "snap_in"),
+                (7,  (-0.055, 1.558, 0.805),  qt(  0.0,  0.0,  0.0), 13.0,  6.0, p_punch_rp, p_punch_lp, "snap_in"),
+                (9,  (-0.058, 1.560, 0.785),  qt(  0.0,  0.0,  0.0), 10.0,  4.0, p_punch_rp, p_punch_lp, "smooth"),
+                (14, (-0.062, 1.563, 0.718),  qt(  0.0,  0.0,  0.0),  3.0,  1.0, p_aim_rp,   p_aim_lp,   "smooth"),
+                (20, p_aim_p,                 p_aim_q,            0.0,  0.0, p_aim_rp,   p_aim_lp,   "smooth"),
+            ],
+        )
+
+        # 6f. Pistol Low Ready Muzzle Strike: snap up to compressed chest -> two-handed level horizontal muzzle punch -> aim
+        generate_muzzle_strike(
+            z, parents, bone_order, prop_ref_anim,
+            out_name="pistol_melee_low_ready",
+            base_aim_rel="pistol/idle_aim.khm",
+            base_hit_rel="pistol/hit_in_face.khm",
+            start_exact_anim_rel="pistol/idle_low.khm",
+            keyframes=[
+                (0,  p_low_p,                 p_low_q,            0.0,  0.0, p_low_rp,   p_low_lp,   "smooth"),
+                (3,  (-0.038, 1.385, 0.335),  qt(+28.0,  3.0,  0.0), -2.0, -3.0, p_hr_rp,    p_hr_lp,    "snap_out"),
+                (5,  (-0.050, 1.515, 0.585),  qt( +6.0,  1.0,  0.0),  6.0,  3.0, p_punch_rp, p_punch_lp, "snap_in"),
+                (7,  (-0.055, 1.555, 0.805),  qt(  0.0,  0.0,  0.0), 13.0,  6.0, p_punch_rp, p_punch_lp, "snap_in"),
+                (9,  (-0.058, 1.558, 0.785),  qt(  0.0,  0.0,  0.0), 10.0,  4.0, p_punch_rp, p_punch_lp, "smooth"),
+                (14, (-0.062, 1.563, 0.718),  qt(  0.0,  0.0,  0.0),  3.0,  1.0, p_aim_rp,   p_aim_lp,   "smooth"),
+                (20, p_aim_p,                 p_aim_q,            0.0,  0.0, p_aim_rp,   p_aim_lp,   "smooth"),
+            ],
+        )
+
+        # 6g. Pistol Aiming Muzzle Strike: quick chest compression -> explosive two-handed horizontal punch -> snap back to aim
+        generate_muzzle_strike(
+            z, parents, bone_order, prop_ref_anim,
+            out_name="pistol_melee_aim",
+            base_aim_rel="pistol/idle_aim.khm",
+            base_hit_rel="pistol/hit_in_face.khm",
+            start_exact_anim_rel="pistol/idle_aim.khm",
+            keyframes=[
+                (0,  p_aim_p,                 p_aim_q,            0.0,  0.0, p_aim_rp,   p_aim_lp,   "smooth"),
+                (3,  (-0.048, 1.490, 0.425),  qt(+18.0,  2.0,  0.0), -4.0, -5.0, p_hr_rp,    p_hr_lp,    "snap_out"),
+                (5,  (-0.053, 1.545, 0.640),  qt( +4.0,  0.0,  0.0),  7.0,  3.0, p_punch_rp, p_punch_lp, "snap_in"),
+                (7,  (-0.055, 1.558, 0.810),  qt(  0.0,  0.0,  0.0), 14.0,  6.0, p_punch_rp, p_punch_lp, "snap_in"),
+                (9,  (-0.058, 1.560, 0.788),  qt(  0.0,  0.0,  0.0), 10.0,  4.0, p_punch_rp, p_punch_lp, "smooth"),
+                (13, (-0.062, 1.563, 0.718),  qt(  0.0,  0.0,  0.0),  3.0,  1.0, p_aim_rp,   p_aim_lp,   "smooth"),
+                (20, p_aim_p,                 p_aim_q,            0.0,  0.0, p_aim_rp,   p_aim_lp,   "smooth"),
+            ],
         )
 
 if __name__ == "__main__":
