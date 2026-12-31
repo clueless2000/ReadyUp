@@ -158,6 +158,7 @@ typedef struct { float x, y; } ImVec2;
 typedef struct { float x, y, z; } Vec3;
 typedef struct { float x, y, z, w; } ImVec4;
 
+typedef bool (*FnIsAnyMenuOpened)(void* gameGui);
 typedef bool (*FnImGuiBegin)(const char* name, bool* p_open, int flags);
 typedef void (*FnImGuiEnd)(void);
 typedef void (*FnImGuiText)(const char* fmt, ...);
@@ -171,6 +172,10 @@ typedef void (*FnImGuiPushStyleColorU32)(int idx, uint32_t col);
 typedef void (*FnImGuiPopStyleColor)(int count);
 typedef void (*FnImGuiPushStyleVarFloat)(int idx, float val);
 typedef void (*FnImGuiPopStyleVar)(int count);
+typedef void (*FnDrawPushClipRect)(void* dl, ImVec2 clipMin, ImVec2 clipMax, bool intersect);
+typedef void (*FnDrawPopClipRect)(void* dl);
+typedef void (*FnDrawAddConvexPolyFilled)(void* dl, const ImVec2* points, int numPoints, uint32_t col);
+typedef void (*FnDrawAddPolyline)(void* dl, const ImVec2* points, int numPoints, uint32_t col, int flags, float thickness);
 
 #define RU_COL32(r,g,b,a) (((uint32_t)(a)<<24)|((uint32_t)(b)<<16)|((uint32_t)(g)<<8)|((uint32_t)(r)))
 
@@ -189,10 +194,28 @@ static int   g_optGlobalPistol  = PISTOL_HIGH_READY;
 static bool  g_optTacSprintGlob = true;
 static float g_optAnimSpeed     = 1.25f;
 static float g_optReadyDelaySec = READY_DELAY_DEF_SEC; /* Auto Ready-Up return delay after contact/order ends */
-static int   g_optCycleVk       = 'J';
-static int   g_optPanelVk       = 'K';
-static int   g_optKeepReadyVk   = 'L';
-static bool  g_optKeepReadyGlob = false;
+static int   g_optCycleVk        = 'J';
+static int   g_optCycleMod       = 0; /* 0..7 matching kModifierLabels */
+static int   g_optPanelVk        = 'K';
+static int   g_optPanelMod       = 0;
+static int   g_optKeepReadyVk    = 'L';
+static int   g_optKeepReadyMod   = 0;
+static int   g_optKeepReadyAllVk = 0; /* Unbound by default; toggles Keep Ready on ALL units */
+static int   g_optKeepReadyAllMod = 0;
+static bool  g_optKeepReadyGlob  = false;
+
+static const char* const kModifierLabels[8] = {
+    "None",
+    "Ctrl",
+    "Shift",
+    "Alt",
+    "Ctrl+Shift",
+    "Ctrl+Alt",
+    "Shift+Alt",
+    "Ctrl+Shift+Alt"
+};
+#define MODIFIER_CHOICE_COUNT 8
+static bool  g_optShowKeepReadyIndicator = true;
 static int   g_optMeleeStyle    = MELEE_STYLE_MUZZLE_STRIKE;
 static bool  g_optShowPanel     = false;
 
@@ -226,6 +249,8 @@ static int32_t  g_offEntityRenderObjs = -1;
 static int32_t  g_offListU32Data = -1;
 static int32_t  g_offListU32Count = -1;
 static int32_t  g_offRendererRoPool = -1;
+static int32_t  g_offRendererRenderOptions = -1;
+static int32_t  g_offRenderOptionsPlans = -1;
 static int32_t  g_offListRoData = -1;
 static int32_t  g_offListRoCount = -1;
 static uint32_t g_szRenderObject = 0;
@@ -305,6 +330,7 @@ static bool     g_rosterReady = false;
 /* Keep-Ready-Until-Contact & wall-barrel-fold offsets & eEquipmentState values */
 static int32_t g_offHumanServerBrain = -1;
 static int32_t g_offBrainCurrentTarget = -1;
+static int32_t g_offStateEqpSlot = -1;
 static int32_t g_offStateEqpState = -1;
 static int32_t g_offStateAimDir = -1;
 static int32_t g_offStateLosBlocker = -1;
@@ -316,6 +342,18 @@ static int32_t g_offStateCommand = -1;
 static int32_t g_offEntityAnimSet = -1;
 static int32_t g_offAnimSetName = -1;
 static int32_t g_cmdMelee = -1;
+
+/* Equipped item type checks (eEquipmentState 3..6 are overloaded across firearms, grenades & tools) */
+static int32_t  g_offHumanInventory = -1;
+static int32_t  g_offHumanEquippedItem = -1;
+static int32_t  g_offHumanEquippedSlot = -1;
+static int32_t  g_offEqpClientItem = -1;
+static uint32_t g_szEquipmentClient = 0;
+static int32_t  g_offEqpTmplType = -1;
+static int32_t  g_eqpTypeFirearm = -1;
+static int32_t  g_invNumValues = 27;
+static int32_t  g_invMountedGun = -1;
+static bool     g_eqpTypeReady = false;
 
 /* Wall raycast bindings (CollisionWorld::RaycastClosestHit with COL_VISION_BLOCK) */
 static FnRaycastClosestHit g_fnRaycastClosestHit = NULL;
@@ -375,6 +413,25 @@ static FnImGuiPopStyleVar       g_igPopStyleVar  = NULL;
 static int32_t g_igWinFlags = 0;
 static int32_t g_igDataTypeFloat = 8;
 
+/* Optional Keep Ready HUD red diamond indicator bindings (ImGui DrawList + Camera projection) */
+static bool    g_krHudAvailable = false;
+static void**  g_ppGameGUI = NULL;
+static FnIsAnyMenuOpened g_fnIsAnyMenuOpened = NULL;
+static void*   g_radialMenuItem = NULL;
+static FnDrawPushClipRect g_fnDrawPushClipRect = NULL;
+static FnDrawPopClipRect g_fnDrawPopClipRect = NULL;
+static FnDrawAddConvexPolyFilled g_fnDrawAddConvexPolyFilled = NULL;
+static FnDrawAddPolyline g_fnDrawAddPolyline = NULL;
+static int32_t g_offGameClientCamera = -1;
+static int32_t g_offCameraMatView = -1;
+static int32_t g_offCameraMatProj = -1;
+static int32_t g_offImGuiCtxIO = -1;
+static int32_t g_offImGuiCtxCurrentWin = -1;
+static int32_t g_offImGuiIODisplaySize = -1;
+static int32_t g_offImGuiWinDrawList = -1;
+static int32_t g_imguiOverlayFlags = 0;
+static int32_t g_imguiDrawFlagsClosed = 1;
+
 /* ImGuiCol_ & ImGuiStyleVar_ indices resolved dynamically from PDB */
 static int32_t g_igColText = -1, g_igColWinBg = -1, g_igColBorder = -1;
 static int32_t g_igColTitleBg = -1, g_igColTitleBgAct = -1, g_igColTitleBgCol = -1;
@@ -425,6 +482,7 @@ typedef struct {
     int32_t   stance;         /* STANCE_INHERIT (-1), STANCE_LOW_READY (0), STANCE_HIGH_READY (1), STANCE_HIGH_PORT (2) */
     int32_t   keepReadyMode;  /* -1 = inherit global, 0 = off, 1 = on */
     int32_t   tacSprintMode;  /* -1 = inherit global, 0 = off, 1 = on */
+    int32_t   meleeStyleMode; /* -1 = inherit global, 0 = Vanilla, 1 = Muzzle Strike */
     int32_t   lastGameTimeMs; /* detects replay rewind/restart */
     int32_t   lastStatePacketMs; /* detects stationary delta-compression stall */
     int32_t   contactUntilMs; /* game-time post-contact grace timer (pause/slow-mo/replay safe!) */
@@ -504,10 +562,18 @@ static TrackedUnit g_units[MAX_TRACKED_UNITS];
 static int g_unitCount = 0;
 static ULONGLONG g_lastPoolScanMs = 0;
 
-/* Edge-triggered key state */
-static bool g_prevCycleDown = false;
-static bool g_prevPanelDown = false;
-static bool g_prevKeepDown  = false;
+/* Edge-triggered key & modifier combo state */
+static bool g_prevCycleDown       = false;
+static bool g_prevCycleComboDown  = false;
+static bool g_prevPanelDown       = false;
+static bool g_prevPanelComboDown  = false;
+static bool g_prevKeepDown        = false;
+static bool g_prevKeepComboDown   = false;
+static bool g_prevKeepAllDown     = false;
+static bool g_prevKeepAllComboDown = false;
+static bool g_prevCtrlDown        = false;
+static bool g_prevShiftDown       = false;
+static bool g_prevAltDown         = false;
 
 /* Brief status message in ImGui panel */
 static char g_statusMsg[128] = {0};
@@ -535,6 +601,75 @@ static void vk_to_label(int vk, char* out, size_t outSz) {
 }
 
 /* --- Safe entity pool lookup --- */
+
+static bool is_ctrl_vk(int vk)  { return vk == VK_CONTROL || vk == VK_LCONTROL || vk == VK_RCONTROL; }
+static bool is_shift_vk(int vk) { return vk == VK_SHIFT   || vk == VK_LSHIFT   || vk == VK_RSHIFT;   }
+static bool is_alt_vk(int vk)   { return vk == VK_MENU    || vk == VK_LMENU    || vk == VK_RMENU;    }
+
+static int clamp_mod_choice(int m) {
+    return (m >= 0 && m < MODIFIER_CHOICE_COUNT) ? m : 0;
+}
+
+static void decode_modifier_choice(int choice, bool* outCtrl, bool* outShift, bool* outAlt) {
+    bool c = false, s = false, a = false;
+    switch (choice) {
+        case 1: c = true; break;
+        case 2: s = true; break;
+        case 3: a = true; break;
+        case 4: c = true; s = true; break;
+        case 5: c = true; a = true; break;
+        case 6: s = true; a = true; break;
+        case 7: c = true; s = true; a = true; break;
+        default: break;
+    }
+    if (outCtrl)  *outCtrl  = c;
+    if (outShift) *outShift = s;
+    if (outAlt)   *outAlt   = a;
+}
+
+static void format_hotkey_label(int vk, int modChoice, char* out, size_t outSz) {
+    char keyBuf[16];
+    vk_to_label(vk, keyBuf, sizeof(keyBuf));
+    bool c = false, s = false, a = false;
+    decode_modifier_choice(modChoice, &c, &s, &a);
+    bool addC = c && !is_ctrl_vk(vk);
+    bool addS = s && !is_shift_vk(vk);
+    bool addA = a && !is_alt_vk(vk);
+    snprintf(out, outSz, "%s%s%s%s",
+             addC ? "Ctrl+" : "",
+             addS ? "Shift+" : "",
+             addA ? "Alt+" : "",
+             keyBuf);
+}
+
+static bool eval_hotkey_combo(int vk, int modChoice,
+                              bool ctrlDown, bool shiftDown, bool altDown,
+                              bool ctrlJustDown, bool shiftJustDown, bool altJustDown,
+                              bool* prevKeyDown, bool* prevComboDown) {
+    bool keyDown = (vk > 0) && ((GetAsyncKeyState(vk) & 0x8000) != 0);
+    bool keyJustDown = keyDown && !(*prevKeyDown);
+
+    bool modCtrl = false, modShift = false, modAlt = false;
+    decode_modifier_choice(modChoice, &modCtrl, &modShift, &modAlt);
+    bool needCtrl  = modCtrl  && !is_ctrl_vk(vk);
+    bool needShift = modShift && !is_shift_vk(vk);
+    bool needAlt   = modAlt   && !is_alt_vk(vk);
+
+    bool ctrlOk  = is_ctrl_vk(vk)  ? true : (ctrlDown  == needCtrl);
+    bool shiftOk = is_shift_vk(vk) ? true : (shiftDown == needShift);
+    bool altOk   = is_alt_vk(vk)   ? true : (altDown   == needAlt);
+
+    bool comboDown = (vk > 0) && keyDown && ctrlOk && shiftOk && altOk;
+    bool anyReqJustDown = keyJustDown ||
+                          (needCtrl  && ctrlJustDown) ||
+                          (needShift && shiftJustDown) ||
+                          (needAlt   && altJustDown);
+    bool triggered = comboDown && !(*prevComboDown) && anyReqJustDown;
+
+    *prevKeyDown   = keyDown;
+    *prevComboDown = comboDown;
+    return triggered;
+}
 
 static void* entity_get_type(const void* entity) {
     if (!entity) return NULL;
@@ -596,10 +731,16 @@ static void load_settings(void) {
     g_optTacSprintGlob = GetPrivateProfileIntW(L"General", L"tac_sprint_global", 1, g_iniPath) != 0;
     g_optAnimSpeed     = clamp_anim_speed((float)GetPrivateProfileIntW(L"General", L"anim_speed_pct", 125, g_iniPath) / 100.0f);
     g_optReadyDelaySec = clamp_ready_delay((float)GetPrivateProfileIntW(L"General", L"ready_up_delay_ms", 1500, g_iniPath) / 1000.0f);
-    g_optCycleVk       = (int)GetPrivateProfileIntW(L"General", L"cycle_vk",       'J', g_iniPath);
-    g_optPanelVk       = (int)GetPrivateProfileIntW(L"General", L"panel_vk",       'K', g_iniPath);
-    g_optKeepReadyVk   = (int)GetPrivateProfileIntW(L"General", L"keep_ready_vk",  'L', g_iniPath);
+    g_optCycleVk        = (int)GetPrivateProfileIntW(L"General", L"cycle_vk",          'J', g_iniPath);
+    g_optCycleMod       = clamp_mod_choice((int)GetPrivateProfileIntW(L"General", L"cycle_mod", 0, g_iniPath));
+    g_optPanelVk        = (int)GetPrivateProfileIntW(L"General", L"panel_vk",          'K', g_iniPath);
+    g_optPanelMod       = clamp_mod_choice((int)GetPrivateProfileIntW(L"General", L"panel_mod", 0, g_iniPath));
+    g_optKeepReadyVk    = (int)GetPrivateProfileIntW(L"General", L"keep_ready_vk",     'L', g_iniPath);
+    g_optKeepReadyMod   = clamp_mod_choice((int)GetPrivateProfileIntW(L"General", L"keep_ready_mod", 0, g_iniPath));
+    g_optKeepReadyAllVk = (int)GetPrivateProfileIntW(L"General", L"keep_ready_all_vk", 0, g_iniPath);
+    g_optKeepReadyAllMod = clamp_mod_choice((int)GetPrivateProfileIntW(L"General", L"keep_ready_all_mod", 0, g_iniPath));
     g_optKeepReadyGlob = GetPrivateProfileIntW(L"General", L"keep_ready_global", 0, g_iniPath) != 0;
+    g_optShowKeepReadyIndicator = GetPrivateProfileIntW(L"General", L"show_keep_ready_indicator", 1, g_iniPath) != 0;
     {
         int defStyle = (GetPrivateProfileIntW(L"General", L"melee_variations", 1, g_iniPath) != 0)
             ? MELEE_STYLE_MUZZLE_STRIKE : MELEE_STYLE_VANILLA;
@@ -627,11 +768,22 @@ static void save_settings(void) {
     WritePrivateProfileStringW(L"General", L"ready_up_delay_ms", buf, g_iniPath);
     swprintf(buf, 32, L"%d", g_optCycleVk);
     WritePrivateProfileStringW(L"General", L"cycle_vk", buf, g_iniPath);
+    swprintf(buf, 32, L"%d", clamp_mod_choice(g_optCycleMod));
+    WritePrivateProfileStringW(L"General", L"cycle_mod", buf, g_iniPath);
     swprintf(buf, 32, L"%d", g_optPanelVk);
     WritePrivateProfileStringW(L"General", L"panel_vk", buf, g_iniPath);
+    swprintf(buf, 32, L"%d", clamp_mod_choice(g_optPanelMod));
+    WritePrivateProfileStringW(L"General", L"panel_mod", buf, g_iniPath);
     swprintf(buf, 32, L"%d", g_optKeepReadyVk);
     WritePrivateProfileStringW(L"General", L"keep_ready_vk", buf, g_iniPath);
+    swprintf(buf, 32, L"%d", clamp_mod_choice(g_optKeepReadyMod));
+    WritePrivateProfileStringW(L"General", L"keep_ready_mod", buf, g_iniPath);
+    swprintf(buf, 32, L"%d", g_optKeepReadyAllVk);
+    WritePrivateProfileStringW(L"General", L"keep_ready_all_vk", buf, g_iniPath);
+    swprintf(buf, 32, L"%d", clamp_mod_choice(g_optKeepReadyAllMod));
+    WritePrivateProfileStringW(L"General", L"keep_ready_all_mod", buf, g_iniPath);
     WritePrivateProfileStringW(L"General", L"keep_ready_global", g_optKeepReadyGlob ? L"1" : L"0", g_iniPath);
+    WritePrivateProfileStringW(L"General", L"show_keep_ready_indicator", g_optShowKeepReadyIndicator ? L"1" : L"0", g_iniPath);
     swprintf(buf, 32, L"%d", g_optMeleeStyle);
     WritePrivateProfileStringW(L"General", L"melee_style", buf, g_iniPath);
     WritePrivateProfileStringW(L"General", L"show_panel", g_optShowPanel ? L"1" : L"0", g_iniPath);
@@ -654,6 +806,26 @@ static void save_unit_tac_sprint_ini(uint32_t humanId, int32_t mode) {
         WritePrivateProfileStringW(L"TacSprint", key, NULL, g_iniPath);
     } else {
         WritePrivateProfileStringW(L"TacSprint", key, mode ? L"1" : L"0", g_iniPath);
+    }
+}
+
+static int32_t load_unit_melee_style_ini(uint32_t humanId) {
+    if (g_iniPath[0] == L'\0' || humanId == 0) return -1;
+    wchar_t key[32];
+    swprintf(key, 32, L"unit_%u", humanId);
+    int v = (int)GetPrivateProfileIntW(L"MeleeStyle", key, -1, g_iniPath);
+    if (v < -1 || v > 1) return -1;
+    return (int32_t)v;
+}
+
+static void save_unit_melee_style_ini(uint32_t humanId, int32_t mode) {
+    if (g_iniPath[0] == L'\0' || humanId == 0) return;
+    wchar_t key[32];
+    swprintf(key, 32, L"unit_%u", humanId);
+    if (mode < 0) {
+        WritePrivateProfileStringW(L"MeleeStyle", key, NULL, g_iniPath);
+    } else {
+        WritePrivateProfileStringW(L"MeleeStyle", key, mode ? L"1" : L"0", g_iniPath);
     }
 }
 
@@ -936,10 +1108,11 @@ static void resolve_unit_identity(TrackedUnit* u, const void* human) {
     }
 
     if (u->humanId != nameHash || !u->nameResolved) {
-        u->humanId       = nameHash;
-        u->stance        = load_unit_stance_ini(u->humanId);
-        u->tacSprintMode = load_unit_tac_sprint_ini(u->humanId);
-        u->nameResolved  = true;
+        u->humanId        = nameHash;
+        u->stance         = load_unit_stance_ini(u->humanId);
+        u->tacSprintMode  = load_unit_tac_sprint_ini(u->humanId);
+        u->meleeStyleMode = load_unit_melee_style_ini(u->humanId);
+        u->nameResolved   = true;
     }
 }
 
@@ -962,6 +1135,7 @@ static TrackedUnit* find_or_track_unit(const void* human) {
     u->stance            = STANCE_INHERIT;
     u->keepReadyMode     = -1;
     u->tacSprintMode     = -1;
+    u->meleeStyleMode    = -1;
     u->prevOrigEqpState  = -1;
     u->lastSentPrimary   = -99;
     u->lastSentPistol    = -99;
@@ -982,9 +1156,10 @@ static TrackedUnit* find_or_track_unit(const void* human) {
     u->lastPlayOvr       = -99;
     resolve_unit_identity(u, human);
     if (!u->nameResolved) {
-        u->stance        = load_unit_stance_ini(u->humanId);
-        u->keepReadyMode = -1;
-        u->tacSprintMode = load_unit_tac_sprint_ini(u->humanId);
+        u->stance         = load_unit_stance_ini(u->humanId);
+        u->keepReadyMode  = -1;
+        u->tacSprintMode  = load_unit_tac_sprint_ini(u->humanId);
+        u->meleeStyleMode = load_unit_melee_style_ini(u->humanId);
     }
     return u;
 }
@@ -1294,16 +1469,62 @@ static bool ru_has_active_aim_order(uint32_t entityId) {
     return false;
 }
 
+/* Returns true only when the Human_Client's currently equipped item is a non-mounted FIREARM.
+ * Prevents Ready Up from ever touching grenades/flashbangs/smokes, breaching charges, hammers,
+ * bolt cutters, spy cameras, shields, or unarmed states. */
+static bool is_human_equipped_firearm(const void* human) {
+    if (!human || !g_eqpTypeReady) return true;
+    if (g_offHumanMountedId >= 0) {
+        uint32_t mounted = *(const uint32_t*)((const uint8_t*)human + g_offHumanMountedId);
+        if (mounted != 0) return false;
+    }
+    if (g_offHumanEquippedSlot >= 0 && g_invMountedGun >= 0) {
+        int32_t curSlot = *(const int32_t*)((const uint8_t*)human + g_offHumanEquippedSlot);
+        if (curSlot == g_invMountedGun) return false;
+    }
+    const void* tmpl = *(const void* const*)((const uint8_t*)human + g_offHumanEquippedItem);
+    if (!tmpl) return false;
+    int32_t eqType = *(const int32_t*)((const uint8_t*)tmpl + g_offEqpTmplType);
+    return (eqType == g_eqpTypeFirearm);
+}
+
+/* Pre-OnNewStateReceived check using the incoming sHumanState::equippedItemSlot (which may
+ * already point to a grenade/tool slot before Human_Client::m_pEquippedItem is updated). */
+static bool is_state_equipped_firearm(const void* human, const uint8_t* state) {
+    if (!human || !state || !g_eqpTypeReady) return true;
+    int32_t slot = *(const int32_t*)(state + g_offStateEqpSlot);
+    if (slot <= 0 || slot >= g_invNumValues) return false;
+    if (g_invMountedGun >= 0 && slot == g_invMountedGun) return false;
+    const void* tmpl = NULL;
+    if (g_offHumanInventory >= 0 && g_offEqpClientItem >= 0 && g_szEquipmentClient > 0) {
+        const uint8_t* inv = (const uint8_t*)human + g_offHumanInventory;
+        tmpl = *(const void* const*)(inv + (size_t)slot * g_szEquipmentClient + g_offEqpClientItem);
+    }
+    if (!tmpl && g_offHumanEquippedSlot >= 0 && g_offHumanEquippedItem >= 0) {
+        int32_t curSlot = *(const int32_t*)((const uint8_t*)human + g_offHumanEquippedSlot);
+        if (curSlot == slot) {
+            tmpl = *(const void* const*)((const uint8_t*)human + g_offHumanEquippedItem);
+        }
+    }
+    if (!tmpl) return false;
+    int32_t eqType = *(const int32_t*)((const uint8_t*)tmpl + g_offEqpTmplType);
+    return (eqType == g_eqpTypeFirearm);
+}
+
 static void apply_immediate_ready_pose(void* human, bool toReady) {
     if (!human || !g_callSetPrimaryAnim || g_inRefresh || !is_human_alive(human)) return;
-    if (is_human_running_reload_anim(human)) return;
+    if (is_human_running_reload_anim(human) || !is_human_equipped_firearm(human)) return;
     const char* cur = get_primary_running_anim_name(human);
     if (!cur || strstr(cur, "weaponless") != NULL || strstr(cur, "unarmed") != NULL ||
         strstr(cur, "crouch") != NULL || strstr(cur, "sprint") != NULL ||
         strstr(cur, "walk") != NULL || strstr(cur, "run") != NULL ||
         strstr(cur, "reload") != NULL || strstr(cur, "fire") != NULL ||
         strstr(cur, "change") != NULL || strstr(cur, "melee") != NULL ||
-        strstr(cur, "_hit") != NULL) {
+        strstr(cur, "_hit") != NULL || strstr(cur, "grenade") != NULL ||
+        strstr(cur, "throw") != NULL || strstr(cur, "breach") != NULL ||
+        strstr(cur, "drag") != NULL || strstr(cur, "hammer") != NULL ||
+        strstr(cur, "bolt_cutter") != NULL || strstr(cur, "crowbar") != NULL ||
+        strstr(cur, "device") != NULL || strstr(cur, "torch") != NULL) {
         return;
     }
     g_inRefresh = true;
@@ -1423,6 +1644,12 @@ static void refresh_all_tracked_units(void) {
     }
 }
 
+static int32_t get_effective_melee_style_local(const TrackedUnit* u) {
+    if (!g_optMasterEnabled) return MELEE_STYLE_VANILLA;
+    if (u && u->meleeStyleMode >= 0) return u->meleeStyleMode;
+    return (int32_t)g_optMeleeStyle;
+}
+
 static int32_t get_effective_melee_style(const void* human) {
     TrackedUnit* u = find_or_track_unit(human);
     if (u && is_replay_active() && g_playHasData) {
@@ -1433,8 +1660,7 @@ static int32_t get_effective_melee_style(const void* human) {
     if (u && coop_is_multiplayer() && !can_local_control(human)) {
         return u->isRemoteSynced ? u->remoteMeleeStyle : MELEE_STYLE_VANILLA;
     }
-    if (!g_optMasterEnabled) return MELEE_STYLE_VANILLA;
-    return (int32_t)g_optMeleeStyle;
+    return get_effective_melee_style_local(u);
 }
 
 static bool is_human_using_pistol_animset(const void* human) {
@@ -1734,6 +1960,20 @@ static int hook_on_new_state_pre(DK2ML_Regs* regs, void* user) {
         return DK2ML_CALL_ORIGINAL;
     }
     u->meleeInProgress = false;
+
+    /* eEquipmentState values 3..6 are overloaded across equipment classes (for GRENADE:
+     * GUARDED / BEGINNING_THROW / THROW_RECOVERY / THROW_FINISHED; for EXPLOSIVE_CHARGE /
+     * DYNAMIC_HAMMER / BOLT_CUTTER: PREPARING / DEPLOYED / HITTING / CUTTING).
+     * Never intercept, override, or record firearm stance state for non-firearm equipment! */
+    if (!is_state_equipped_firearm(human, state)) {
+        u->prevOrigEqpState = -1;
+        u->holdingGuarded = false;
+        u->transToGuarded = false;
+        u->transUntilMs = 0;
+        u->curEqpOvr = EQP_OVR_NONE;
+        if (!replaying) replay_record_unit_event(u, human, now);
+        return DK2ML_CALL_ORIGINAL;
+    }
     u->prevOrigEqpState = origState;
 
     /* Immediately after a muzzle strike ends, all 7 custom strike clips recover directly into
@@ -2154,7 +2394,7 @@ static void coop_sync_broadcast_owned(void* gameClient, bool forceAll) {
         int32_t pis = get_effective_pistol_stance(h);
         int32_t kr  = is_keep_ready_active(u) ? 1 : 0;
         int32_t ts  = is_tac_sprint_active_local(u) ? 1 : 0;
-        int32_t ms  = g_optMasterEnabled ? (int32_t)g_optMeleeStyle : MELEE_STYLE_VANILLA;
+        int32_t ms  = get_effective_melee_style_local(u);
 
         if (!sendAll &&
             u->lastSentPrimary == pri &&
@@ -2199,18 +2439,22 @@ static void coop_handle_packet(const char* pkt) {
     TrackedUnit* u = find_or_track_unit(h);
     if (!u) return;
 
+    bool krBool = (kr != 0);
     bool tsBool = (ts != 0);
     bool changed = (!u->isRemoteSynced || u->remotePrimary != pri || u->remotePistol != pis ||
-                    u->remoteTacSprint != tsBool || u->remoteMeleeStyle != ms);
+                    u->remoteKeepReady != krBool || u->remoteTacSprint != tsBool || u->remoteMeleeStyle != ms);
     u->isRemoteSynced   = true;
     u->remotePrimary    = pri;
     u->remotePistol     = pis;
-    u->remoteKeepReady  = (kr != 0);
+    u->remoteKeepReady  = krBool;
     u->remoteTacSprint  = tsBool;
     u->remoteMeleeStyle = ms;
 
     if (changed) {
         refresh_unit_pose_if_ready(h);
+        if (!is_replay_active()) {
+            replay_record_unit_event(u, h, get_game_time_ms());
+        }
     }
 }
 
@@ -2305,18 +2549,65 @@ static void cycle_selected_unit_stance(void) {
     set_status(buf);
 }
 
+static void set_all_units_keep_ready(bool enable) {
+    g_optKeepReadyGlob = enable;
+    save_settings();
+    void* gc = g_ppGameClient ? *g_ppGameClient : NULL;
+    if (gc) {
+        scan_friendly_units_from_pool(gc);
+        for (int i = 0; i < g_unitCount; ++i) {
+            g_units[i].keepReadyMode = -1;
+            void* h = pool_lookup_human(gc, g_units[i].entityId);
+            if (h && is_friendly_human(h) && can_local_control(h)) {
+                bool busy = is_human_running_reload_anim(h) || !is_human_equipped_firearm(h);
+                g_units[i].contactUntilMs = 0;
+                g_units[i].transToGuarded = false;
+                g_units[i].transUntilMs = 0;
+                if (busy) {
+                    g_units[i].holdingGuarded = false;
+                    g_units[i].curEqpOvr = EQP_OVR_NONE;
+                } else {
+                    g_units[i].holdingGuarded = enable;
+                    g_units[i].curEqpOvr = enable ? EQP_OVR_GUARDED : EQP_OVR_NONE;
+                    apply_immediate_ready_pose(h, enable);
+                }
+                replay_record_unit_event(&g_units[i], h, get_game_time_ms());
+            }
+        }
+    }
+    g_coopForceBroadcast = true;
+    set_status(enable ? "Keep Ready: ALL ON" : "Keep Ready: ALL OFF");
+}
+
+static void toggle_all_units_keep_ready_hotkey(void) {
+    void* gc = g_ppGameClient ? *g_ppGameClient : NULL;
+    if (gc) scan_friendly_units_from_pool(gc);
+    bool anyOff = false;
+    int ownedLive = 0;
+    for (int i = 0; i < g_unitCount; ++i) {
+        void* h = gc ? pool_lookup_human(gc, g_units[i].entityId) : NULL;
+        if (!h || !is_friendly_human(h) || !is_human_alive(h) || !can_local_control(h)) continue;
+        ownedLive++;
+        if (!is_keep_ready_active(&g_units[i])) {
+            anyOff = true;
+        }
+    }
+    bool nextOn = (ownedLive > 0) ? anyOff : !g_optKeepReadyGlob;
+    set_all_units_keep_ready(nextOn);
+}
+
 static void toggle_keep_ready_hotkey(void) {
     void* sel = get_selected_friendly_human();
     if (sel) {
         TrackedUnit* u = find_or_track_unit(sel);
         if (!u) return;
         bool nextOn = !is_keep_ready_active(u);
-        bool reloading = is_human_running_reload_anim(sel);
+        bool busy = is_human_running_reload_anim(sel) || !is_human_equipped_firearm(sel);
         u->keepReadyMode = nextOn ? 1 : 0;
         u->contactUntilMs = 0;
         u->transToGuarded = false;
         u->transUntilMs = 0;
-        if (reloading) {
+        if (busy) {
             u->holdingGuarded = false;
             u->curEqpOvr = EQP_OVR_NONE;
         } else {
@@ -2335,14 +2626,15 @@ static void toggle_keep_ready_hotkey(void) {
         save_settings();
         void* gc = g_ppGameClient ? *g_ppGameClient : NULL;
         if (gc) {
+            scan_friendly_units_from_pool(gc);
             for (int i = 0; i < g_unitCount; ++i) {
                 if (g_units[i].keepReadyMode >= 0) continue;
                 void* h = pool_lookup_human(gc, g_units[i].entityId);
                 if (h && is_friendly_human(h)) {
-                    bool reloading = is_human_running_reload_anim(h);
+                    bool busy = is_human_running_reload_anim(h) || !is_human_equipped_firearm(h);
                     g_units[i].transToGuarded = false;
                     g_units[i].transUntilMs = 0;
-                    if (reloading) {
+                    if (busy) {
                         g_units[i].holdingGuarded = false;
                         g_units[i].curEqpOvr = EQP_OVR_NONE;
                     } else {
@@ -2354,6 +2646,7 @@ static void toggle_keep_ready_hotkey(void) {
                 }
             }
         }
+        g_coopForceBroadcast = true;
         char buf[96];
         snprintf(buf, sizeof(buf), "Global Keep Ready -> %s", g_optKeepReadyGlob ? "ON" : "OFF");
         set_status(buf);
@@ -2386,9 +2679,14 @@ static int draw_stepper_selector(const char* idTag, const char* valueLabel) {
     return draw_stepper_selector_w(idTag, valueLabel, 126.0f);
 }
 
-static const char* tac_sprint_unit_label(int32_t mode) {
-    if (mode < 0) return "TS: Glob";
-    return mode ? "TS: On" : "TS: Off";
+static const char* sprint_unit_label(int32_t mode) {
+    if (mode < 0) return "Global";
+    return mode ? "Tactical" : "Vanilla";
+}
+
+static const char* melee_unit_label(int32_t mode) {
+    if (mode < 0) return "Global";
+    return (mode == MELEE_STYLE_MUZZLE_STRIKE) ? "Strike" : "Vanilla";
 }
 
 static int push_tactical_theme_colors(void) {
@@ -2468,8 +2766,20 @@ static void draw_in_mission_panel(void* gameClient) {
         g_coopForceBroadcast = true;
         refresh_all_tracked_units();
     }
+    bool krInd = g_optShowKeepReadyIndicator;
+    if (g_igCheckbox("Show Keep Ready Indicator##ru_kr_ind", &krInd)) {
+        g_optShowKeepReadyIndicator = krInd;
+        save_settings();
+    }
 
     ImVec2 btnSm = { 0.0f, 0.0f };
+    if (g_igButton("Keep Ready: All ON##ru_kr_all_on", &btnSm)) {
+        set_all_units_keep_ready(true);
+    }
+    g_igSameLine(0.0f, 6.0f);
+    if (g_igButton("Keep Ready: All OFF##ru_kr_all_off", &btnSm)) {
+        set_all_units_keep_ready(false);
+    }
     g_igSeparator();
 
     /* Global Primary / PDW selector */
@@ -2500,11 +2810,11 @@ static void draw_in_mission_panel(void* gameClient) {
         }
     }
 
-    /* Global Tactical Sprint selector */
-    g_igText("Tactical Sprint");
+    /* Global Sprint Style selector (Vanilla vs Tactical Sprint) */
+    g_igText("Sprint Style");
     g_igSameLine(135.0f, 0.0f);
     {
-        int d = draw_stepper_selector("gtac", g_optTacSprintGlob ? "Enabled" : "Disabled");
+        int d = draw_stepper_selector("gtac", g_optTacSprintGlob ? "Tactical" : "Vanilla");
         if (d != 0) {
             g_optTacSprintGlob = !g_optTacSprintGlob;
             save_settings();
@@ -2513,8 +2823,8 @@ static void draw_in_mission_panel(void* gameClient) {
         }
     }
 
-    /* Melee Strike style selector (Vanilla vs Muzzle Strike) */
-    g_igText("Melee Strike");
+    /* Global Melee Style selector (Vanilla vs Muzzle Strike) */
+    g_igText("Melee Style");
     g_igSameLine(135.0f, 0.0f);
     {
         int d = draw_stepper_selector("gmel", kMeleeStyleLabels[g_optMeleeStyle]);
@@ -2584,19 +2894,41 @@ static void draw_in_mission_panel(void* gameClient) {
     }
 
     void* sel = get_selected_friendly_human();
-    char keyLbl[16];
-    vk_to_label(g_optCycleVk, keyLbl, sizeof(keyLbl));
+    char keyLbl[40];
+    format_hotkey_label(g_optCycleVk, g_optCycleMod, keyLbl, sizeof(keyLbl));
     if (primaryTeam && !multiTeam) {
         g_igText("Team: %s (%d) [Cycle: %s]", primaryTeam, g_unitCount, keyLbl);
     } else {
         g_igText("Friendly Units (%d) [Cycle: %s]", g_unitCount, keyLbl);
     }
 
-    /* Per-unit Stance + Tactical Sprint selectors */
+    /* Per-unit Stance + Sprint Style + Melee Style selectors */
     static const int32_t kUnitOrder[4] = {
         STANCE_INHERIT, STANCE_LOW_READY, STANCE_HIGH_READY, STANCE_HIGH_PORT
     };
     static const int32_t kTsOrder[3] = { -1, 1, 0 };
+    static const int32_t kMsOrder[3] = { -1, MELEE_STYLE_MUZZLE_STRIKE, MELEE_STYLE_VANILLA };
+
+    if (g_unitCount > 0) {
+        if (g_igTextColored) {
+            ImVec4 hdrCol = { 150.0f / 255.0f, 220.0f / 255.0f, 185.0f / 255.0f, 1.0f };
+            g_igTextColored(&hdrCol, "   Unit");
+            g_igSameLine(135.0f, 0.0f);
+            g_igTextColored(&hdrCol, "Stance");
+            g_igSameLine(291.0f, 0.0f);
+            g_igTextColored(&hdrCol, "Sprint");
+            g_igSameLine(423.0f, 0.0f);
+            g_igTextColored(&hdrCol, "Melee");
+        } else {
+            g_igText("   Unit");
+            g_igSameLine(135.0f, 0.0f);
+            g_igText("Stance");
+            g_igSameLine(291.0f, 0.0f);
+            g_igText("Sprint");
+            g_igSameLine(423.0f, 0.0f);
+            g_igText("Melee");
+        }
+    }
 
     for (int i = 0; i < g_unitCount; ++i) {
         TrackedUnit* u = &g_units[i];
@@ -2617,16 +2949,20 @@ static void draw_in_mission_panel(void* gameClient) {
 
         if (isSel && g_igTextColored) {
             ImVec4 hi = { 190.0f / 255.0f, 255.0f / 255.0f, 215.0f / 255.0f, 1.0f };
-            g_igTextColored(&hi, ">> %.17s", dispLbl);
+            g_igTextColored(&hi, ">> %.15s", dispLbl);
         } else {
-            g_igText("   %.17s", dispLbl);
+            g_igText("   %.15s", dispLbl);
         }
-        g_igSameLine(145.0f, 0.0f);
+        g_igSameLine(135.0f, 0.0f);
 
         if (!localOwned) {
             int32_t rSt = u->isRemoteSynced ? u->remotePrimary : STANCE_LOW_READY;
-            bool rTs    = u->isRemoteSynced ? u->remoteTacSprint : false;
-            g_igText("[Co-op] %s | TS: %s", stance_short_name(rSt), rTs ? "On" : "Off");
+            bool    rTs = u->isRemoteSynced ? u->remoteTacSprint : false;
+            int32_t rMs = u->isRemoteSynced ? u->remoteMeleeStyle : MELEE_STYLE_VANILLA;
+            g_igText("[Co-op] %s | %s | %s",
+                     stance_short_name(rSt),
+                     rTs ? "Tactical" : "Vanilla",
+                     (rMs == MELEE_STYLE_MUZZLE_STRIKE) ? "Strike" : "Vanilla");
             continue;
         }
 
@@ -2636,28 +2972,46 @@ static void draw_in_mission_panel(void* gameClient) {
         }
         char tag[16];
         snprintf(tag, sizeof(tag), "u%d", i);
-        int d = draw_stepper_selector_w(tag, stance_short_name(u->stance), 96.0f);
+        int d = draw_stepper_selector_w(tag, stance_short_name(u->stance), 92.0f);
         if (d != 0) {
             int nextIdx = (curIdx + d + 4) % 4;
             u->stance = kUnitOrder[nextIdx];
             save_unit_stance_ini(u->humanId, u->stance);
             refresh_unit_pose_if_ready(h);
+            replay_record_unit_event(u, h, get_game_time_ms());
             g_coopForceBroadcast = true;
         }
 
-        g_igSameLine(0.0f, 8.0f);
+        g_igSameLine(291.0f, 0.0f);
         int tsIdx = 0;
         for (int k = 0; k < 3; ++k) {
             if (kTsOrder[k] == u->tacSprintMode) { tsIdx = k; break; }
         }
         char tsTag[16];
         snprintf(tsTag, sizeof(tsTag), "ts%d", i);
-        int dt = draw_stepper_selector_w(tsTag, tac_sprint_unit_label(u->tacSprintMode), 72.0f);
+        int dt = draw_stepper_selector_w(tsTag, sprint_unit_label(u->tacSprintMode), 68.0f);
         if (dt != 0) {
             int nextTs = (tsIdx + dt + 3) % 3;
             u->tacSprintMode = kTsOrder[nextTs];
             save_unit_tac_sprint_ini(u->humanId, u->tacSprintMode);
             refresh_unit_pose_if_ready(h);
+            replay_record_unit_event(u, h, get_game_time_ms());
+            g_coopForceBroadcast = true;
+        }
+
+        g_igSameLine(423.0f, 0.0f);
+        int msIdx = 0;
+        for (int k = 0; k < 3; ++k) {
+            if (kMsOrder[k] == u->meleeStyleMode) { msIdx = k; break; }
+        }
+        char msTag[16];
+        snprintf(msTag, sizeof(msTag), "ms%d", i);
+        int dm = draw_stepper_selector_w(msTag, melee_unit_label(u->meleeStyleMode), 68.0f);
+        if (dm != 0) {
+            int nextMs = (msIdx + dm + 3) % 3;
+            u->meleeStyleMode = kMsOrder[nextMs];
+            save_unit_melee_style_ini(u->humanId, u->meleeStyleMode);
+            replay_record_unit_event(u, h, get_game_time_ms());
             g_coopForceBroadcast = true;
         }
     }
@@ -2668,8 +3022,10 @@ static void draw_in_mission_panel(void* gameClient) {
             for (int i = 0; i < g_unitCount; ++i) {
                 g_units[i].stance = STANCE_INHERIT;
                 g_units[i].tacSprintMode = -1;
+                g_units[i].meleeStyleMode = -1;
                 save_unit_stance_ini(g_units[i].humanId, STANCE_INHERIT);
                 save_unit_tac_sprint_ini(g_units[i].humanId, -1);
+                save_unit_melee_style_ini(g_units[i].humanId, -1);
             }
             g_coopForceBroadcast = true;
             refresh_all_tracked_units();
@@ -2783,8 +3139,11 @@ static void replay_playback_tick(void* gameClient) {
             if (ovrChanged && (ovr != EQP_OVR_NONE || prevOvr > EQP_OVR_NONE)) {
                 /* Drive pose directly even if delta-compressed replay snapshots
                  * didn't fire OnNewStateReceived while the trooper was standing still.
-                 * Never force "idle" on initial replay load (-99 -> EQP_OVR_NONE). */
-                if (ovr == EQP_OVR_READIED_TO_GUARDED) {
+                 * Never force "idle" on initial replay load (-99 -> EQP_OVR_NONE),
+                 * and never touch animations while a non-firearm handheld/tool is equipped. */
+                if (!is_human_equipped_firearm(h)) {
+                    /* Leave grenade throw / tool animations untouched */
+                } else if (ovr == EQP_OVR_READIED_TO_GUARDED) {
                     const char* cur = get_primary_running_anim_name(h);
                     if (g_callSetPrimaryAnim && !g_inRefresh && is_human_alive(h) &&
                         cur && !strstr(cur, "weaponless") && !strstr(cur, "unarmed")) {
@@ -2939,8 +3298,15 @@ static bool is_standing_shooting_idle_anim(const char* anim) {
         strstr(anim, "fire") != NULL ||
         strstr(anim, "change") != NULL ||
         strstr(anim, "drag") != NULL ||
+        strstr(anim, "grenade") != NULL ||
         strstr(anim, "throw") != NULL ||
         strstr(anim, "breach") != NULL ||
+        strstr(anim, "hammer") != NULL ||
+        strstr(anim, "bolt_cutter") != NULL ||
+        strstr(anim, "crowbar") != NULL ||
+        strstr(anim, "device") != NULL ||
+        strstr(anim, "torch") != NULL ||
+        strstr(anim, "dshk") != NULL ||
         strstr(anim, "melee") != NULL ||
         strstr(anim, "_hit") != NULL) {
         return false;
@@ -2964,7 +3330,7 @@ static void keep_ready_live_tick(void* gameClient) {
         bool stateStalled = (now - u->lastStatePacketMs >= 90);
         if (!stateStalled) continue;
 
-        if (u->meleeInProgress || is_human_running_reload_anim(h)) {
+        if (u->meleeInProgress || is_human_running_reload_anim(h) || !is_human_equipped_firearm(h)) {
             u->holdingGuarded = false;
             u->transToGuarded = false;
             u->transUntilMs = 0;
@@ -3031,13 +3397,205 @@ static void keep_ready_live_tick(void* gameClient) {
     }
 }
 
+/* --- Keep Ready 8-o'clock Red Diamond HUD Indicator (Live, Co-op & Replay) --- */
+
+static void on_gui_loaded(const DK2ML_Event* ev, void* user) {
+    (void)ev;
+    (void)user;
+    g_radialMenuItem = NULL;
+}
+
+static bool is_radial_menu_open(void) {
+    if (!g_api || !g_api->GuiFind || !g_api->GuiIsShown) return false;
+    if (!g_radialMenuItem) {
+        g_radialMenuItem = g_api->GuiFind(NULL, "#waypoint_menu");
+    }
+    return (g_radialMenuItem && g_api->GuiIsShown(g_radialMenuItem) != 0);
+}
+
+static ImVec4 mat4_mul_vec4(const float* m, ImVec4 v) {
+    ImVec4 out;
+    out.x = m[0] * v.x + m[4] * v.y + m[8]  * v.z + m[12] * v.w;
+    out.y = m[1] * v.x + m[5] * v.y + m[9]  * v.z + m[13] * v.w;
+    out.z = m[2] * v.x + m[6] * v.y + m[10] * v.z + m[14] * v.w;
+    out.w = m[3] * v.x + m[7] * v.y + m[11] * v.z + m[15] * v.w;
+    return out;
+}
+
+static bool project_world_to_screen(void* gameClient, Vec3 worldPos, ImVec2 displaySize, ImVec2* outScreen) {
+    if (!gameClient || !outScreen || g_offGameClientCamera < 0 || g_offCameraMatView < 0 || g_offCameraMatProj < 0) {
+        return false;
+    }
+    const uint8_t* cam = (const uint8_t*)gameClient + g_offGameClientCamera;
+    const float* matView = (const float*)(cam + g_offCameraMatView);
+    const float* matProj = (const float*)(cam + g_offCameraMatProj);
+
+    ImVec4 wPos = { worldPos.x, worldPos.y, worldPos.z, 1.0f };
+    ImVec4 viewPos = mat4_mul_vec4(matView, wPos);
+    ImVec4 clipPos = mat4_mul_vec4(matProj, viewPos);
+    if (clipPos.w <= 0.05f) return false;
+
+    float invW = 1.0f / clipPos.w;
+    float ndcX = clipPos.x * invW;
+    float ndcY = clipPos.y * invW;
+    if (ndcX < -1.2f || ndcX > 1.2f || ndcY < -1.2f || ndcY > 1.2f) return false;
+
+    outScreen->x = (ndcX + 1.0f) * 0.5f * displaySize.x;
+    outScreen->y = (1.0f - ndcY) * 0.5f * displaySize.y;
+    return true;
+}
+
+static void draw_keep_ready_diamond_for_human(void* gameClient, void* dl, ImVec2 displaySize, float scale,
+                                              const void* targetHuman) {
+    if (!targetHuman) return;
+
+    const Vec3* origin = (const Vec3*)((const uint8_t*)targetHuman + g_offEntityOrigin);
+    Vec3 ringWorldCenter = { origin->x, origin->y + 0.05f, origin->z };
+    ImVec2 ringCenter = { 0.0f, 0.0f };
+    if (!project_world_to_screen(gameClient, ringWorldCenter, displaySize, &ringCenter)) return;
+
+    const float ringWorldR = 0.56f;
+    ImVec2 pX = { 0.0f, 0.0f };
+    ImVec2 pZ = { 0.0f, 0.0f };
+    float ringPx = 0.0f;
+    int samples = 0;
+    Vec3 worldPlusX = { origin->x + ringWorldR, origin->y + 0.05f, origin->z };
+    Vec3 worldPlusZ = { origin->x, origin->y + 0.05f, origin->z + ringWorldR };
+    if (project_world_to_screen(gameClient, worldPlusX, displaySize, &pX)) {
+        float dx = pX.x - ringCenter.x;
+        float dy = pX.y - ringCenter.y;
+        ringPx += sqrtf(dx * dx + dy * dy);
+        samples++;
+    }
+    if (project_world_to_screen(gameClient, worldPlusZ, displaySize, &pZ)) {
+        float dx = pZ.x - ringCenter.x;
+        float dy = pZ.y - ringCenter.y;
+        ringPx += sqrtf(dx * dx + dy * dy);
+        samples++;
+    }
+    if (samples > 0) {
+        ringPx /= (float)samples;
+    } else {
+        ringPx = 38.0f * scale;
+    }
+    if (ringPx < 16.0f * scale) ringPx = 16.0f * scale;
+
+    /* 8-o'clock rim position (vertical mirror below DWC 10-o'clock orange diamond) */
+    ImVec2 center;
+    center.x = ringCenter.x - ringPx * 0.82f;
+    center.y = ringCenter.y + ringPx * 0.57f;
+
+    float r = ringPx * 0.095f;
+    float minDiag = 3.0f * scale;
+    float maxDiag = 6.0f * scale;
+    if (r < minDiag) r = minDiag;
+    if (r > maxDiag) r = maxDiag;
+
+    float innerR = r - (0.75f * scale);
+    if (innerR < 1.5f) innerR = r * 0.78f;
+
+    ImVec2 outerPts[4] = {
+        { center.x, center.y - r },
+        { center.x + r, center.y },
+        { center.x, center.y + r },
+        { center.x - r, center.y },
+    };
+    ImVec2 innerPts[4] = {
+        { center.x, center.y - innerR },
+        { center.x + innerR, center.y },
+        { center.x, center.y + innerR },
+        { center.x - innerR, center.y },
+    };
+    ImVec2 shadowPts[4];
+    float shOff = 0.7f * scale;
+    for (int i = 0; i < 4; ++i) {
+        shadowPts[i].x = outerPts[i].x;
+        shadowPts[i].y = outerPts[i].y + shOff;
+    }
+
+    /* sRGB-calibrated crisp tactical crimson red (#EC2727 fill, #FF4C4C bevel) */
+    const uint32_t colBevel   = RU_COL32(255, 18, 18, 255);
+    const uint32_t colFill    = RU_COL32(215,  4,  4, 255);
+    const uint32_t colOutline = RU_COL32(  2,  3,  4, 255);
+
+    g_fnDrawAddConvexPolyFilled(dl, shadowPts, 4, RU_COL32(0, 0, 0, 110));
+    g_fnDrawAddConvexPolyFilled(dl, outerPts, 4, colBevel);
+    g_fnDrawAddConvexPolyFilled(dl, innerPts, 4, colFill);
+    g_fnDrawAddPolyline(dl, outerPts, 4, colOutline, g_imguiDrawFlagsClosed, 0.9f * scale);
+}
+
+static bool is_replay_cinematic_mode(void) {
+    if (!is_replay_active()) return false;
+    if (!g_ppRenderer || !*g_ppRenderer ||
+        g_offRendererRenderOptions < 0 || g_offRenderOptionsPlans < 0) {
+        return false;
+    }
+    const uint8_t* ren = (const uint8_t*)(*g_ppRenderer);
+    uint8_t plans = *(const uint8_t*)(ren + g_offRendererRenderOptions + g_offRenderOptionsPlans);
+    return plans == 0;
+}
+
+static void draw_keep_ready_indicators(void* gameClient) {
+    if (!gameClient || !g_optShowKeepReadyIndicator || !g_krHudAvailable || is_replay_cinematic_mode()) return;
+
+    void* gameGui = g_ppGameGUI ? *g_ppGameGUI : NULL;
+    if (gameGui && g_fnIsAnyMenuOpened && g_fnIsAnyMenuOpened(gameGui)) return;
+    if (is_radial_menu_open()) return;
+
+    const void* krHumans[MAX_TRACKED_UNITS];
+    int krCount = 0;
+    for (int i = 0; i < g_unitCount && krCount < MAX_TRACKED_UNITS; ++i) {
+        TrackedUnit* u = &g_units[i];
+        void* h = pool_lookup_human(gameClient, u->entityId);
+        if (!h || !is_friendly_human(h) || !is_human_alive(h)) continue;
+        if (!is_keep_ready_active_for_human(h, u)) continue;
+        krHumans[krCount++] = h;
+    }
+    if (krCount == 0) return;
+
+    void* ctx = g_ppImGuiCtx ? *g_ppImGuiCtx : NULL;
+    if (!ctx) return;
+
+    const ImVec2* displaySizePtr = (const ImVec2*)((const uint8_t*)ctx + g_offImGuiCtxIO + g_offImGuiIODisplaySize);
+    ImVec2 displaySize = *displaySizePtr;
+    if (displaySize.x <= 1.0f || displaySize.y <= 1.0f) return;
+
+    float scale = displaySize.y / 1080.0f;
+    if (scale < 0.75f) scale = 0.75f;
+    if (scale > 1.75f) scale = 1.75f;
+
+    if (g_igBegin("##KeepReadyHUD", NULL, g_imguiOverlayFlags)) {
+        void* win = *(void**)((uint8_t*)ctx + g_offImGuiCtxCurrentWin);
+        if (win) {
+            void* dl = *(void**)((uint8_t*)win + g_offImGuiWinDrawList);
+            if (dl) {
+                ImVec2 clipMin = { 0.0f, 0.0f };
+                g_fnDrawPushClipRect(dl, clipMin, displaySize, false);
+                for (int i = 0; i < krCount; ++i) {
+                    draw_keep_ready_diamond_for_human(gameClient, dl, displaySize, scale, krHumans[i]);
+                }
+                g_fnDrawPopClipRect(dl);
+            }
+        }
+    }
+    g_igEnd();
+}
+
 static void on_frame(const DK2ML_Event* ev, void* user) {
     (void)user;
     bool replaying = is_replay_active();
     if (!ev || (ev->newState != g_gameStateRunning && !replaying)) {
-        g_prevCycleDown = false;
-        g_prevPanelDown = false;
-        g_prevKeepDown  = false;
+        g_prevCycleDown        = false;
+        g_prevCycleComboDown   = false;
+        g_prevPanelDown        = false;
+        g_prevPanelComboDown   = false;
+        g_prevKeepDown         = false;
+        g_prevKeepComboDown    = false;
+        g_prevKeepAllDown      = false;
+        g_prevKeepAllComboDown = false;
+        g_prevCtrlDown         = false;
+        g_prevShiftDown        = false;
+        g_prevAltDown          = false;
         return;
     }
     g_inMission = true;
@@ -3064,30 +3622,56 @@ static void on_frame(const DK2ML_Event* ev, void* user) {
     bool menuOpen = (g_api->IsGameMenuOpen && g_api->IsGameMenuOpen() != 0);
 
     if (focused && !menuOpen && !replaying) {
-        bool cycleDown = (g_optCycleVk > 0) && ((GetAsyncKeyState(g_optCycleVk) & 0x8000) != 0);
-        if (cycleDown && !g_prevCycleDown) {
+        bool ctrlDown  = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+        bool shiftDown = (GetAsyncKeyState(VK_SHIFT)   & 0x8000) != 0;
+        bool altDown   = (GetAsyncKeyState(VK_MENU)    & 0x8000) != 0;
+        bool ctrlJustDown  = ctrlDown  && !g_prevCtrlDown;
+        bool shiftJustDown = shiftDown && !g_prevShiftDown;
+        bool altJustDown   = altDown   && !g_prevAltDown;
+
+        if (eval_hotkey_combo(g_optCycleVk, g_optCycleMod,
+                              ctrlDown, shiftDown, altDown, ctrlJustDown, shiftJustDown, altJustDown,
+                              &g_prevCycleDown, &g_prevCycleComboDown)) {
             cycle_selected_unit_stance();
         }
-        g_prevCycleDown = cycleDown;
 
-        bool panelDown = (g_optPanelVk > 0) && ((GetAsyncKeyState(g_optPanelVk) & 0x8000) != 0);
-        if (panelDown && !g_prevPanelDown) {
+        if (eval_hotkey_combo(g_optPanelVk, g_optPanelMod,
+                              ctrlDown, shiftDown, altDown, ctrlJustDown, shiftJustDown, altJustDown,
+                              &g_prevPanelDown, &g_prevPanelComboDown)) {
             g_optShowPanel = !g_optShowPanel;
             save_settings();
         }
-        g_prevPanelDown = panelDown;
 
-        bool keepDown = (g_optKeepReadyVk > 0) && ((GetAsyncKeyState(g_optKeepReadyVk) & 0x8000) != 0);
-        if (keepDown && !g_prevKeepDown) {
+        if (eval_hotkey_combo(g_optKeepReadyVk, g_optKeepReadyMod,
+                              ctrlDown, shiftDown, altDown, ctrlJustDown, shiftJustDown, altJustDown,
+                              &g_prevKeepDown, &g_prevKeepComboDown)) {
             toggle_keep_ready_hotkey();
         }
-        g_prevKeepDown = keepDown;
+
+        if (eval_hotkey_combo(g_optKeepReadyAllVk, g_optKeepReadyAllMod,
+                              ctrlDown, shiftDown, altDown, ctrlJustDown, shiftJustDown, altJustDown,
+                              &g_prevKeepAllDown, &g_prevKeepAllComboDown)) {
+            toggle_all_units_keep_ready_hotkey();
+        }
+
+        g_prevCtrlDown  = ctrlDown;
+        g_prevShiftDown = shiftDown;
+        g_prevAltDown   = altDown;
     } else {
-        g_prevCycleDown = false;
-        g_prevPanelDown = false;
-        g_prevKeepDown  = false;
+        g_prevCycleDown        = false;
+        g_prevCycleComboDown   = false;
+        g_prevPanelDown        = false;
+        g_prevPanelComboDown   = false;
+        g_prevKeepDown         = false;
+        g_prevKeepComboDown    = false;
+        g_prevKeepAllDown      = false;
+        g_prevKeepAllComboDown = false;
+        g_prevCtrlDown         = false;
+        g_prevShiftDown        = false;
+        g_prevAltDown          = false;
     }
 
+    draw_keep_ready_indicators(gameClient);
     draw_in_mission_panel(gameClient);
 }
 
@@ -3106,6 +3690,18 @@ static void on_option_changed(const DK2ML_Option* opt, void* user) {
     }
 }
 
+static void on_keep_ready_all_on_clicked(const DK2ML_Option* opt, void* user) {
+    (void)opt;
+    (void)user;
+    set_all_units_keep_ready(true);
+}
+
+static void on_keep_ready_all_off_clicked(const DK2ML_Option* opt, void* user) {
+    (void)opt;
+    (void)user;
+    set_all_units_keep_ready(false);
+}
+
 static void on_reset_units_clicked(const DK2ML_Option* opt, void* user) {
     (void)opt;
     (void)user;
@@ -3113,11 +3709,13 @@ static void on_reset_units_clicked(const DK2ML_Option* opt, void* user) {
         g_units[i].stance = STANCE_INHERIT;
         g_units[i].keepReadyMode = -1;
         g_units[i].tacSprintMode = -1;
+        g_units[i].meleeStyleMode = -1;
     }
     if (g_iniPath[0] != L'\0') {
         WritePrivateProfileSectionW(L"Units", L"", g_iniPath);
         WritePrivateProfileSectionW(L"KeepReady", L"", g_iniPath);
         WritePrivateProfileSectionW(L"TacSprint", L"", g_iniPath);
+        WritePrivateProfileSectionW(L"MeleeStyle", L"", g_iniPath);
     }
     g_coopForceBroadcast = true;
     if (g_inMission) {
@@ -3193,6 +3791,17 @@ static void register_options(void) {
 
     memset(&o, 0, sizeof(o));
     o.structSize = sizeof(o);
+    o.type = DK2ML_OPTION_CHOICE;
+    o.label = "Cycle Selected Unit Modifier";
+    o.tooltip = "Optional modifier key(s) to hold with the Cycle Selected Unit hotkey (None, Ctrl, Shift, Alt, or combinations).";
+    o.value = &g_optCycleMod;
+    o.choices = kModifierLabels;
+    o.choiceCount = MODIFIER_CHOICE_COUNT;
+    o.onChange = on_option_changed;
+    g_api->AddOption(&o);
+
+    memset(&o, 0, sizeof(o));
+    o.structSize = sizeof(o);
     o.type = DK2ML_OPTION_KEY;
     o.label = "Toggle In-Mission Panel Hotkey";
     o.tooltip = "Press this key in-mission to show/hide the compact per-unit stance & Tactical Sprint panel (default K).";
@@ -3202,10 +3811,30 @@ static void register_options(void) {
 
     memset(&o, 0, sizeof(o));
     o.structSize = sizeof(o);
+    o.type = DK2ML_OPTION_CHOICE;
+    o.label = "Toggle In-Mission Panel Modifier";
+    o.tooltip = "Optional modifier key(s) to hold with the Toggle In-Mission Panel hotkey (None, Ctrl, Shift, Alt, or combinations).";
+    o.value = &g_optPanelMod;
+    o.choices = kModifierLabels;
+    o.choiceCount = MODIFIER_CHOICE_COUNT;
+    o.onChange = on_option_changed;
+    g_api->AddOption(&o);
+
+    memset(&o, 0, sizeof(o));
+    o.structSize = sizeof(o);
     o.type = DK2ML_OPTION_BOOL;
     o.label = "Keep Ready Until Contact (Global)";
     o.tooltip = "Keep friendly units in High Ready / High Port while moving or holding angles until they actually make enemy contact, then smoothly raise to shoot.";
     o.value = &g_optKeepReadyGlob;
+    o.onChange = on_option_changed;
+    g_api->AddOption(&o);
+
+    memset(&o, 0, sizeof(o));
+    o.structSize = sizeof(o);
+    o.type = DK2ML_OPTION_BOOL;
+    o.label = "Show Keep Ready Indicator";
+    o.tooltip = "Displays a small red diamond indicator on the 8-o'clock ring rim of each unit with Keep Ready active (works in Live, Co-op, and Replays).";
+    o.value = &g_optShowKeepReadyIndicator;
     o.onChange = on_option_changed;
     g_api->AddOption(&o);
 
@@ -3232,6 +3861,53 @@ static void register_options(void) {
 
     memset(&o, 0, sizeof(o));
     o.structSize = sizeof(o);
+    o.type = DK2ML_OPTION_CHOICE;
+    o.label = "Toggle Keep Ready Modifier";
+    o.tooltip = "Optional modifier key(s) to hold with the Toggle Keep Ready hotkey (None, Ctrl, Shift, Alt, or combinations).";
+    o.value = &g_optKeepReadyMod;
+    o.choices = kModifierLabels;
+    o.choiceCount = MODIFIER_CHOICE_COUNT;
+    o.onChange = on_option_changed;
+    g_api->AddOption(&o);
+
+    memset(&o, 0, sizeof(o));
+    o.structSize = sizeof(o);
+    o.type = DK2ML_OPTION_KEY;
+    o.label = "Toggle Keep Ready (All Units) Hotkey";
+    o.tooltip = "Press in-mission to toggle Keep Ready ON/OFF for ALL friendly units at once (overrides individual unit toggles; works even while a trooper is selected).";
+    o.value = &g_optKeepReadyAllVk;
+    o.onChange = on_option_changed;
+    g_api->AddOption(&o);
+
+    memset(&o, 0, sizeof(o));
+    o.structSize = sizeof(o);
+    o.type = DK2ML_OPTION_CHOICE;
+    o.label = "Toggle Keep Ready (All Units) Modifier";
+    o.tooltip = "Optional modifier key(s) to hold with the Toggle Keep Ready (All Units) hotkey (None, Ctrl, Shift, Alt, or combinations).";
+    o.value = &g_optKeepReadyAllMod;
+    o.choices = kModifierLabels;
+    o.choiceCount = MODIFIER_CHOICE_COUNT;
+    o.onChange = on_option_changed;
+    g_api->AddOption(&o);
+
+    memset(&o, 0, sizeof(o));
+    o.structSize = sizeof(o);
+    o.type = DK2ML_OPTION_BUTTON;
+    o.label = "Keep Ready: All ON";
+    o.tooltip = "Turns Keep Ready ON for all friendly units at once (clears per-unit Keep Ready overrides).";
+    o.onChange = on_keep_ready_all_on_clicked;
+    g_api->AddOption(&o);
+
+    memset(&o, 0, sizeof(o));
+    o.structSize = sizeof(o);
+    o.type = DK2ML_OPTION_BUTTON;
+    o.label = "Keep Ready: All OFF";
+    o.tooltip = "Turns Keep Ready OFF for all friendly units at once (clears per-unit Keep Ready overrides).";
+    o.onChange = on_keep_ready_all_off_clicked;
+    g_api->AddOption(&o);
+
+    memset(&o, 0, sizeof(o));
+    o.structSize = sizeof(o);
     o.type = DK2ML_OPTION_BOOL;
     o.label = "Show In-Mission Panel";
     o.tooltip = "Show the compact in-mission per-unit stance & Tactical Sprint window.";
@@ -3242,8 +3918,8 @@ static void register_options(void) {
     memset(&o, 0, sizeof(o));
     o.structSize = sizeof(o);
     o.type = DK2ML_OPTION_CHOICE;
-    o.label = "Melee Strike Style";
-    o.tooltip = "Choose between Vanilla buttstroke or stance-matched CQB Muzzle Strike variations (Low Ready, High Ready, High Port, Pistol, and Aiming Muzzle Thump).";
+    o.label = "Melee Strike Style (Global)";
+    o.tooltip = "Choose between Vanilla buttstroke or stance-matched CQB Muzzle Strike variations (Low Ready, High Ready, High Port, Pistol, and Aiming Muzzle Thump). Can also be overridden per unit in the in-mission panel.";
     o.value = &g_optMeleeStyle;
     o.choices = kMeleeStyleLabels;
     o.choiceCount = 2;
@@ -3254,7 +3930,7 @@ static void register_options(void) {
     o.structSize = sizeof(o);
     o.type = DK2ML_OPTION_BUTTON;
     o.label = "Reset All Per-Unit Overrides";
-    o.tooltip = "Clears all saved individual unit stance, Keep Ready, and Tactical Sprint overrides so every unit follows the global settings.";
+    o.tooltip = "Clears all saved individual unit stance, Keep Ready, Sprint Style, and Melee Style overrides so every unit follows the global settings.";
     o.onChange = on_reset_units_clicked;
     g_api->AddOption(&o);
 
@@ -3387,6 +4063,7 @@ static bool resolve_all(void) {
 
     g_offHumanServerBrain   = g_api->GetFieldOffset("Human_Server", "m_pBrain");
     g_offBrainCurrentTarget = g_api->GetFieldOffset("AI::BrainPlayer", "m_currentTarget");
+    g_offStateEqpSlot       = g_api->GetFieldOffset("sHumanState", "equippedItemSlot");
     g_offStateEqpState      = g_api->GetFieldOffset("sHumanState", "equippedItemState");
     g_offStateAimDir        = g_api->GetFieldOffset("sHumanState", "aimDir");
     g_offStateLosBlocker    = g_api->GetFieldOffset("sHumanState", "losBlockerId");
@@ -3402,6 +4079,29 @@ static bool resolve_all(void) {
         if (g_api->GetEnumValue("eHumanCommand", "HUMAN_CMD_MELEE", &eMelee) == DK2ML_OK) {
             g_cmdMelee = (int32_t)eMelee;
         }
+    }
+
+    g_offHumanInventory    = g_api->GetFieldOffset("Human_Client", "m_inventory");
+    g_offHumanEquippedItem = g_api->GetFieldOffset("Human_Client", "m_pEquippedItem");
+    g_offHumanEquippedSlot = g_api->GetFieldOffset("Human_Client", "m_equippedInventorySlot");
+    g_offEqpClientItem     = g_api->GetFieldOffset("Equipment_Client", "pItem");
+    g_szEquipmentClient    = g_api->GetTypeSize("Equipment_Client");
+    g_offEqpTmplType       = g_api->GetFieldOffset("Equipment_Template", "type");
+    {
+        int64_t ev = -1;
+        if (g_api->GetEnumValue("EquipmentType::eType", "FIREARM", &ev) == DK2ML_OK) {
+            g_eqpTypeFirearm = (int32_t)ev;
+        }
+        if (g_api->GetEnumValue("Inventory::eType", "NUM_VALUES", &ev) == DK2ML_OK && ev > 0 && ev <= 64) {
+            g_invNumValues = (int32_t)ev;
+        }
+        if (g_api->GetEnumValue("Inventory::eType", "MOUNTED_GUN", &ev) == DK2ML_OK) {
+            g_invMountedGun = (int32_t)ev;
+        }
+    }
+    if (g_offStateEqpSlot >= 0 && g_offHumanEquippedItem >= 0 &&
+        g_offEqpTmplType >= 0 && g_eqpTypeFirearm >= 0) {
+        g_eqpTypeReady = true;
     }
 
     /* Wall-barrel raycast bindings (optional; graceful fallback to losBlockerId) */
@@ -3478,6 +4178,8 @@ static bool resolve_all(void) {
     g_offListU32Data      = g_api->GetFieldOffset("List<unsigned int>", "m_list");
     g_offListU32Count     = g_api->GetFieldOffset("List<unsigned int>", "m_elements");
     g_offRendererRoPool   = g_api->GetFieldOffset("GameRenderer", "m_renderObjectsPool");
+    g_offRendererRenderOptions = g_api->GetFieldOffset("GameRenderer", "m_renderOptions");
+    g_offRenderOptionsPlans    = g_api->GetFieldOffset("GameRenderer::sRenderOptions", "plans");
     g_offListRoData       = g_api->GetFieldOffset("List<sRenderObject>", "m_list");
     g_offListRoCount      = g_api->GetFieldOffset("List<sRenderObject>", "m_elements");
     g_szRenderObject      = g_api->GetTypeSize("sRenderObject");
@@ -3597,6 +4299,63 @@ static bool resolve_all(void) {
         g_api->Log("WARN: ImGui symbols incomplete; in-mission panel disabled.");
     }
 
+    /* Optional Keep Ready HUD indicator bindings (ImGui DrawList + Camera projection) */
+    g_krHudAvailable = false;
+    {
+        void* pPushClip = g_api->ResolveSymbol("ImDrawList::PushClipRect");
+        void* pPopClip  = g_api->ResolveSymbol("ImDrawList::PopClipRect");
+        void* pPolyFill = g_api->ResolveSymbol("ImDrawList::AddConvexPolyFilled");
+        void* pPolyline = g_api->ResolveSymbol("ImDrawList::AddPolyline");
+        void* pGameGui  = g_api->ResolveSymbol("g_pGameGUI");
+        void* pAnyMenu  = g_api->ResolveSymbol("GameGUI::IsAnyMenuOpened");
+
+        int32_t offCam    = g_api->GetFieldOffset("GameClient", "m_camera");
+        int32_t offView   = g_api->GetFieldOffset("Camera", "m_matView");
+        int32_t offProj   = g_api->GetFieldOffset("Camera", "m_matProjection");
+        int32_t offIo     = g_api->GetFieldOffset("ImGuiContext", "IO");
+        int32_t offCurWin = g_api->GetFieldOffset("ImGuiContext", "CurrentWindow");
+        int32_t offDisp   = g_api->GetFieldOffset("ImGuiIO", "DisplaySize");
+        int32_t offWinDl  = g_api->GetFieldOffset("ImGuiWindow", "DrawList");
+
+        int64_t fNoDec = 0, fNoInp = 0, fNoBg = 0, fNoSave = 0, fNoFocus = 0, fNoFront = 0, fNoMove = 0;
+        bool enumsOk =
+            g_api->GetEnumValue("ImGuiWindowFlags_", "ImGuiWindowFlags_NoDecoration", &fNoDec) == DK2ML_OK &&
+            g_api->GetEnumValue("ImGuiWindowFlags_", "ImGuiWindowFlags_NoInputs", &fNoInp) == DK2ML_OK &&
+            g_api->GetEnumValue("ImGuiWindowFlags_", "ImGuiWindowFlags_NoBackground", &fNoBg) == DK2ML_OK &&
+            g_api->GetEnumValue("ImGuiWindowFlags_", "ImGuiWindowFlags_NoSavedSettings", &fNoSave) == DK2ML_OK &&
+            g_api->GetEnumValue("ImGuiWindowFlags_", "ImGuiWindowFlags_NoFocusOnAppearing", &fNoFocus) == DK2ML_OK &&
+            g_api->GetEnumValue("ImGuiWindowFlags_", "ImGuiWindowFlags_NoBringToFrontOnFocus", &fNoFront) == DK2ML_OK &&
+            g_api->GetEnumValue("ImGuiWindowFlags_", "ImGuiWindowFlags_NoMove", &fNoMove) == DK2ML_OK;
+
+        int64_t fClosed = 1;
+        g_api->GetEnumValue("ImDrawFlags_", "ImDrawFlags_Closed", &fClosed);
+
+        if (pCtx && pBegin && pEnd && pPushClip && pPopClip && pPolyFill && pPolyline &&
+            offCam >= 0 && offView >= 0 && offProj >= 0 && offIo >= 0 && offCurWin >= 0 && offDisp >= 0 && offWinDl >= 0 &&
+            enumsOk) {
+            g_ppImGuiCtx = (void**)pCtx;
+            g_igBegin = (FnImGuiBegin)pBegin;
+            g_igEnd = (FnImGuiEnd)pEnd;
+            g_fnDrawPushClipRect = (FnDrawPushClipRect)pPushClip;
+            g_fnDrawPopClipRect = (FnDrawPopClipRect)pPopClip;
+            g_fnDrawAddConvexPolyFilled = (FnDrawAddConvexPolyFilled)pPolyFill;
+            g_fnDrawAddPolyline = (FnDrawAddPolyline)pPolyline;
+            g_ppGameGUI = (void**)pGameGui;
+            g_fnIsAnyMenuOpened = (FnIsAnyMenuOpened)pAnyMenu;
+
+            g_offGameClientCamera = offCam;
+            g_offCameraMatView = offView;
+            g_offCameraMatProj = offProj;
+            g_offImGuiCtxIO = offIo;
+            g_offImGuiCtxCurrentWin = offCurWin;
+            g_offImGuiIODisplaySize = offDisp;
+            g_offImGuiWinDrawList = offWinDl;
+            g_imguiOverlayFlags = (int32_t)(fNoDec | fNoInp | fNoBg | fNoSave | fNoFocus | fNoFront | fNoMove);
+            g_imguiDrawFlagsClosed = (int32_t)fClosed;
+            g_krHudAvailable = true;
+        }
+    }
+
     return true;
 }
 
@@ -3644,6 +4403,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* api, const DK2ML_PluginInfo* 
     api->Subscribe(DK2ML_EVENT_MAP_LOADED, on_map_loaded, NULL);
     api->Subscribe(DK2ML_EVENT_STATE_CHANGED, on_state_changed, NULL);
     api->Subscribe(DK2ML_EVENT_FRAME, on_frame, NULL);
+    api->Subscribe(DK2ML_EVENT_GUI_LOADED, on_gui_loaded, NULL);
 
     if (api->structSize > offsetof(DK2ML_API, AddReplayData) && api->AddReplayData) {
         DK2ML_ReplayData rd;
