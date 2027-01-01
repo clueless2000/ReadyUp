@@ -196,6 +196,8 @@ static float g_optAnimSpeed     = 1.25f;
 static float g_optReadyDelaySec = READY_DELAY_DEF_SEC; /* Auto Ready-Up return delay after contact/order ends */
 static int   g_optCycleVk        = 'J';
 static int   g_optCycleMod       = 0; /* 0..7 matching kModifierLabels */
+static int   g_optGlobalCycleVk  = 'J'; /* Cycles the Global Primary/PDW stance for all non-overridden units */
+static int   g_optGlobalCycleMod = 2;   /* Shift */
 static int   g_optPanelVk        = 'K';
 static int   g_optPanelMod       = 0;
 static int   g_optKeepReadyVk    = 'L';
@@ -565,6 +567,8 @@ static ULONGLONG g_lastPoolScanMs = 0;
 /* Edge-triggered key & modifier combo state */
 static bool g_prevCycleDown       = false;
 static bool g_prevCycleComboDown  = false;
+static bool g_prevGCycleDown      = false;
+static bool g_prevGCycleComboDown = false;
 static bool g_prevPanelDown       = false;
 static bool g_prevPanelComboDown  = false;
 static bool g_prevKeepDown        = false;
@@ -733,6 +737,8 @@ static void load_settings(void) {
     g_optReadyDelaySec = clamp_ready_delay((float)GetPrivateProfileIntW(L"General", L"ready_up_delay_ms", 1500, g_iniPath) / 1000.0f);
     g_optCycleVk        = (int)GetPrivateProfileIntW(L"General", L"cycle_vk",          'J', g_iniPath);
     g_optCycleMod       = clamp_mod_choice((int)GetPrivateProfileIntW(L"General", L"cycle_mod", 0, g_iniPath));
+    g_optGlobalCycleVk  = (int)GetPrivateProfileIntW(L"General", L"global_cycle_vk",   'J', g_iniPath);
+    g_optGlobalCycleMod = clamp_mod_choice((int)GetPrivateProfileIntW(L"General", L"global_cycle_mod", 2, g_iniPath));
     g_optPanelVk        = (int)GetPrivateProfileIntW(L"General", L"panel_vk",          'K', g_iniPath);
     g_optPanelMod       = clamp_mod_choice((int)GetPrivateProfileIntW(L"General", L"panel_mod", 0, g_iniPath));
     g_optKeepReadyVk    = (int)GetPrivateProfileIntW(L"General", L"keep_ready_vk",     'L', g_iniPath);
@@ -770,6 +776,10 @@ static void save_settings(void) {
     WritePrivateProfileStringW(L"General", L"cycle_vk", buf, g_iniPath);
     swprintf(buf, 32, L"%d", clamp_mod_choice(g_optCycleMod));
     WritePrivateProfileStringW(L"General", L"cycle_mod", buf, g_iniPath);
+    swprintf(buf, 32, L"%d", g_optGlobalCycleVk);
+    WritePrivateProfileStringW(L"General", L"global_cycle_vk", buf, g_iniPath);
+    swprintf(buf, 32, L"%d", clamp_mod_choice(g_optGlobalCycleMod));
+    WritePrivateProfileStringW(L"General", L"global_cycle_mod", buf, g_iniPath);
     swprintf(buf, 32, L"%d", g_optPanelVk);
     WritePrivateProfileStringW(L"General", L"panel_vk", buf, g_iniPath);
     swprintf(buf, 32, L"%d", clamp_mod_choice(g_optPanelMod));
@@ -2549,6 +2559,30 @@ static void cycle_selected_unit_stance(void) {
     set_status(buf);
 }
 
+static void cycle_global_stance(void) {
+    /* Same order as per-unit cycle: High Ready -> High Port -> Low Ready -> High Ready */
+    int next = STANCE_HIGH_READY;
+    if (g_optGlobalPrimary == STANCE_HIGH_READY)     next = STANCE_HIGH_PORT;
+    else if (g_optGlobalPrimary == STANCE_HIGH_PORT) next = STANCE_LOW_READY;
+    g_optGlobalPrimary = next;
+    save_settings();
+    g_coopForceBroadcast = true;
+    refresh_all_tracked_units();
+
+    int overridden = 0;
+    for (int i = 0; i < g_unitCount; ++i) {
+        if (g_units[i].stance != STANCE_INHERIT) ++overridden;
+    }
+    char buf[96];
+    if (overridden > 0) {
+        snprintf(buf, sizeof(buf), "Global -> %s (%d unit override%s kept)",
+                 stance_short_name(next), overridden, overridden == 1 ? "" : "s");
+    } else {
+        snprintf(buf, sizeof(buf), "Global -> %s", stance_short_name(next));
+    }
+    set_status(buf);
+}
+
 static void set_all_units_keep_ready(bool enable) {
     g_optKeepReadyGlob = enable;
     save_settings();
@@ -3587,6 +3621,8 @@ static void on_frame(const DK2ML_Event* ev, void* user) {
     if (!ev || (ev->newState != g_gameStateRunning && !replaying)) {
         g_prevCycleDown        = false;
         g_prevCycleComboDown   = false;
+        g_prevGCycleDown       = false;
+        g_prevGCycleComboDown  = false;
         g_prevPanelDown        = false;
         g_prevPanelComboDown   = false;
         g_prevKeepDown         = false;
@@ -3635,6 +3671,12 @@ static void on_frame(const DK2ML_Event* ev, void* user) {
             cycle_selected_unit_stance();
         }
 
+        if (eval_hotkey_combo(g_optGlobalCycleVk, g_optGlobalCycleMod,
+                              ctrlDown, shiftDown, altDown, ctrlJustDown, shiftJustDown, altJustDown,
+                              &g_prevGCycleDown, &g_prevGCycleComboDown)) {
+            cycle_global_stance();
+        }
+
         if (eval_hotkey_combo(g_optPanelVk, g_optPanelMod,
                               ctrlDown, shiftDown, altDown, ctrlJustDown, shiftJustDown, altJustDown,
                               &g_prevPanelDown, &g_prevPanelComboDown)) {
@@ -3660,6 +3702,8 @@ static void on_frame(const DK2ML_Event* ev, void* user) {
     } else {
         g_prevCycleDown        = false;
         g_prevCycleComboDown   = false;
+        g_prevGCycleDown       = false;
+        g_prevGCycleComboDown  = false;
         g_prevPanelDown        = false;
         g_prevPanelComboDown   = false;
         g_prevKeepDown         = false;
@@ -3795,6 +3839,26 @@ static void register_options(void) {
     o.label = "Cycle Selected Unit Modifier";
     o.tooltip = "Optional modifier key(s) to hold with the Cycle Selected Unit hotkey (None, Ctrl, Shift, Alt, or combinations).";
     o.value = &g_optCycleMod;
+    o.choices = kModifierLabels;
+    o.choiceCount = MODIFIER_CHOICE_COUNT;
+    o.onChange = on_option_changed;
+    g_api->AddOption(&o);
+
+    memset(&o, 0, sizeof(o));
+    o.structSize = sizeof(o);
+    o.type = DK2ML_OPTION_KEY;
+    o.label = "Cycle Global Stance Hotkey";
+    o.tooltip = "Press in-mission to cycle the Global Primary/PDW stance for all units (High Ready -> High Port -> Low Ready). Units with a per-unit override keep it (default Shift+J).";
+    o.value = &g_optGlobalCycleVk;
+    o.onChange = on_option_changed;
+    g_api->AddOption(&o);
+
+    memset(&o, 0, sizeof(o));
+    o.structSize = sizeof(o);
+    o.type = DK2ML_OPTION_CHOICE;
+    o.label = "Cycle Global Stance Modifier";
+    o.tooltip = "Optional modifier key(s) to hold with the Cycle Global Stance hotkey (None, Ctrl, Shift, Alt, or combinations).";
+    o.value = &g_optGlobalCycleMod;
     o.choices = kModifierLabels;
     o.choiceCount = MODIFIER_CHOICE_COUNT;
     o.onChange = on_option_changed;
