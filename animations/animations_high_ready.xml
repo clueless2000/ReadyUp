@@ -1,0 +1,491 @@
+<Animations>
+	<!-- Rifle / Primary / Secondary PDW: High Ready -->
+	<Animation name="hr_rifle_idle_hr" loop="true">
+		<File name="data/animations/khm/high_ready/rifle_high_ready_idle.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.08" />
+	</Animation>
+
+	<Animation name="hr_rifle_walk_hr" speedSyncWithUnit="2.4" loop="true">
+		<File name="data/animations/khm/high_ready/rifle_high_ready_walk.khm" />
+		<Mask name="data/animations/khm/animation_masks/human_lower_body.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.08" />
+	</Animation>
+
+	<Animation name="hr_rifle_lower_hr">
+		<File name="data/animations/khm/high_ready/rifle_high_ready_lower.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.08" />
+	</Animation>
+
+	<Animation name="hr_rifle_raise_hr" speed="-1.0f">
+		<File name="data/animations/khm/high_ready/rifle_high_ready_lower.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.08" />
+	</Animation>
+
+	<!-- Rifle / Primary / Secondary PDW: High Port -->
+	<Animation name="hr_rifle_idle_hp" loop="true">
+		<File name="data/animations/khm/high_ready/rifle_high_port_idle.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.06" />
+	</Animation>
+
+	<Animation name="hr_rifle_walk_hp" speedSyncWithUnit="2.4" loop="true">
+		<File name="data/animations/khm/high_ready/rifle_high_port_walk.khm" />
+		<Mask name="data/animations/khm/animation_masks/human_lower_body.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.06" />
+	</Animation>
+
+	<Animation name="hr_rifle_lower_hp">
+		<File name="data/animations/khm/high_ready/rifle_high_port_lower.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.06" />
+	</Animation>
+
+	<Animation name="hr_rifle_raise_hp" speed="-1.0f">
+		<File name="data/animations/khm/high_ready/rifle_high_port_lower.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.06" />
+	</Animation>
+
+	<!-- Pistol / Secondary: High Ready -->
+	<Animation name="hr_pistol_idle_hr" loop="true">
+		<File name="data/animations/khm/high_ready/pistol_high_ready_idle.khm" />
+	</Animation>
+
+	<Animation name="hr_pistol_walk_hr" speedSyncWithUnit="2.4" loop="true">
+		<File name="data/animations/khm/high_ready/pistol_high_ready_walk.khm" />
+		<Mask name="data/animations/khm/animation_masks/human_lower_body.khm" />
+	</Animation>
+
+	<Animation name="hr_pistol_lower_hr">
+		<File name="data/animations/khm/high_ready/pistol_high_ready_lower.khm" />
+	</Animation>
+
+	<Animation name="hr_pistol_raise_hr" speed="-1.0f">
+		<File name="data/animations/khm/high_ready/pistol_high_ready_lower.khm" />
+	</Animation>
+
+	<!-- Rifle / Primary / Secondary PDW: Compressed Low Ready (Jeff Gurwitch dynamic Low Ready) -->
+	<Animation name="hr_rifle_idle_lrc" loop="true">
+		<File name="data/animations/khm/high_ready/rifle_low_ready_comp_idle.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.08" />
+	</Animation>
+
+	<Animation name="hr_rifle_walk_lrc" speedSyncWithUnit="2.4" loop="true">
+		<File name="data/animations/khm/high_ready/rifle_low_ready_comp_walk.khm" />
+		<Mask name="data/animations/khm/animation_masks/human_lower_body.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.08" />
+	</Animation>
+
+	<Animation name="hr_rifle_lower_lrc">
+		<File name="data/animations/khm/high_ready/rifle_low_ready_comp_lower.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.08" />
+	</Animation>
+
+	<Animation name="hr_rifle_raise_lrc" speed="-1.0f">
+		<File name="data/animations/khm/high_ready/rifle_low_ready_comp_lower.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.08" />
+	</Animation>
+
+	<!-- Pistol / Secondary: Compressed Low Ready -->
+	<Animation name="hr_pistol_idle_lrc" loop="true">
+		<File name="data/animations/khm/high_ready/pistol_low_ready_comp_idle.khm" />
+	</Animation>
+
+	<Animation name="hr_pistol_walk_lrc" speedSyncWithUnit="2.4" loop="true">
+		<File name="data/animations/khm/high_ready/pistol_low_ready_comp_walk.khm" />
+		<Mask name="data/animations/khm/animation_masks/human_lower_body.khm" />
+	</Animation>
+
+	<Animation name="hr_pistol_lower_lrc">
+		<File name="data/animations/khm/high_ready/pistol_low_ready_comp_lower.khm" />
+	</Animation>
+
+	<Animation name="hr_pistol_raise_lrc" speed="-1.0f">
+		<File name="data/animations/khm/high_ready/pistol_low_ready_comp_lower.khm" />
+	</Animation>
+
+	<!-- Layer 1: True Low Ready (Shoulder-Mounted Depressed Muzzle while Readied / Non-Aiming) -->
+	<Animation name="hr_rifle_lr_idle" loop="true">
+		<File name="data/animations/khm/high_ready/rifle_low_ready_idle.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.12" />
+	</Animation>
+
+	<Animation name="hr_rifle_lr_walk_f" speedSyncWithUnit="2.4" loop="true">
+		<File name="data/animations/khm/high_ready/rifle_low_ready_walk_f.khm" />
+		<Mask name="data/animations/khm/animation_masks/human_lower_body.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.12" />
+	</Animation>
+
+	<Animation name="hr_rifle_lr_walk_b" speedSyncWithUnit="2.4" loop="true">
+		<File name="data/animations/khm/high_ready/rifle_low_ready_walk_b.khm" />
+		<Mask name="data/animations/khm/animation_masks/human_lower_body.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.12" />
+	</Animation>
+
+	<Animation name="hr_rifle_lr_walk_l" speedSyncWithUnit="1.5" loop="true">
+		<File name="data/animations/khm/high_ready/rifle_low_ready_walk_l.khm" />
+		<Mask name="data/animations/khm/animation_masks/human_lower_body.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.12" />
+	</Animation>
+
+	<Animation name="hr_rifle_lr_walk_r" speedSyncWithUnit="1.5" loop="true">
+		<File name="data/animations/khm/high_ready/rifle_low_ready_walk_r.khm" />
+		<Mask name="data/animations/khm/animation_masks/human_lower_body.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.12" />
+	</Animation>
+
+	<Animation name="hr_pistol_lr_idle" loop="true">
+		<File name="data/animations/khm/high_ready/pistol_low_ready_idle.khm" />
+	</Animation>
+
+	<Animation name="hr_pistol_lr_walk_f" speedSyncWithUnit="2.4" loop="true">
+		<File name="data/animations/khm/high_ready/pistol_low_ready_walk_f.khm" />
+		<Mask name="data/animations/khm/animation_masks/human_lower_body.khm" />
+	</Animation>
+
+	<Animation name="hr_pistol_lr_walk_b" speedSyncWithUnit="2.4" loop="true">
+		<File name="data/animations/khm/high_ready/pistol_low_ready_walk_b.khm" />
+		<Mask name="data/animations/khm/animation_masks/human_lower_body.khm" />
+	</Animation>
+
+	<Animation name="hr_pistol_lr_walk_l" speedSyncWithUnit="1.5" loop="true">
+		<File name="data/animations/khm/high_ready/pistol_low_ready_walk_l.khm" />
+		<Mask name="data/animations/khm/animation_masks/human_lower_body.khm" />
+	</Animation>
+
+	<Animation name="hr_pistol_lr_walk_r" speedSyncWithUnit="1.5" loop="true">
+		<File name="data/animations/khm/high_ready/pistol_low_ready_walk_r.khm" />
+		<Mask name="data/animations/khm/animation_masks/human_lower_body.khm" />
+	</Animation>
+
+	<!-- Standing Tactical Weapon Cant (~45 deg inward roll, upright level head) -->
+	<Animation name="hr_rifle_cant_idle" loop="true">
+		<File name="data/animations/khm/high_ready/rifle_cant_idle.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.12" />
+	</Animation>
+
+	<Animation name="hr_rifle_cant_walk_f" speedSyncWithUnit="2.4" loop="true">
+		<File name="data/animations/khm/high_ready/rifle_cant_walk_f.khm" />
+		<Mask name="data/animations/khm/animation_masks/human_lower_body.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.12" />
+	</Animation>
+
+	<Animation name="hr_rifle_cant_walk_b" speedSyncWithUnit="2.4" loop="true">
+		<File name="data/animations/khm/high_ready/rifle_cant_walk_b.khm" />
+		<Mask name="data/animations/khm/animation_masks/human_lower_body.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.12" />
+	</Animation>
+
+	<Animation name="hr_rifle_cant_walk_l" speedSyncWithUnit="1.5" loop="true">
+		<File name="data/animations/khm/high_ready/rifle_cant_walk_l.khm" />
+		<Mask name="data/animations/khm/animation_masks/human_lower_body.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.12" />
+	</Animation>
+
+	<Animation name="hr_rifle_cant_walk_r" speedSyncWithUnit="1.5" loop="true">
+		<File name="data/animations/khm/high_ready/rifle_cant_walk_r.khm" />
+		<Mask name="data/animations/khm/animation_masks/human_lower_body.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.12" />
+	</Animation>
+
+	<Animation name="hr_rifle_cant_fire" loop="false">
+		<File name="data/animations/khm/high_ready/rifle_cant_fire.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.12" />
+	</Animation>
+
+	<!-- Combined Canted True Low Ready (-20 deg depressed muzzle + -45 deg inward roll, upright level head) -->
+	<Animation name="hr_rifle_cant_lr_idle" loop="true">
+		<File name="data/animations/khm/high_ready/rifle_cant_lr_idle.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.12" />
+	</Animation>
+
+	<Animation name="hr_rifle_cant_lr_walk_f" speedSyncWithUnit="2.4" loop="true">
+		<File name="data/animations/khm/high_ready/rifle_cant_lr_walk_f.khm" />
+		<Mask name="data/animations/khm/animation_masks/human_lower_body.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.12" />
+	</Animation>
+
+	<Animation name="hr_rifle_cant_lr_walk_b" speedSyncWithUnit="2.4" loop="true">
+		<File name="data/animations/khm/high_ready/rifle_cant_lr_walk_b.khm" />
+		<Mask name="data/animations/khm/animation_masks/human_lower_body.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.12" />
+	</Animation>
+
+	<Animation name="hr_rifle_cant_lr_walk_l" speedSyncWithUnit="1.5" loop="true">
+		<File name="data/animations/khm/high_ready/rifle_cant_lr_walk_l.khm" />
+		<Mask name="data/animations/khm/animation_masks/human_lower_body.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.12" />
+	</Animation>
+
+	<Animation name="hr_rifle_cant_lr_walk_r" speedSyncWithUnit="1.5" loop="true">
+		<File name="data/animations/khm/high_ready/rifle_cant_lr_walk_r.khm" />
+		<Mask name="data/animations/khm/animation_masks/human_lower_body.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.12" />
+	</Animation>
+
+	<!-- Layer 2: Canted Compressed Low Ready (-38 deg depressed + -45 deg inward roll, upright level head) -->
+	<Animation name="hr_rifle_cant_idle_lrc" loop="true">
+		<File name="data/animations/khm/high_ready/rifle_cant_low_ready_comp_idle.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.12" />
+	</Animation>
+
+	<Animation name="hr_rifle_cant_walk_lrc" speedSyncWithUnit="2.4" loop="true">
+		<File name="data/animations/khm/high_ready/rifle_cant_low_ready_comp_walk.khm" />
+		<Mask name="data/animations/khm/animation_masks/human_lower_body.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.12" />
+	</Animation>
+
+	<!-- Simultaneous Ready Positions <-> Canted Aim transitions (raise + roll 45 deg inward simultaneously) -->
+	<Animation name="hr_rifle_cant_lower_hr">
+		<File name="data/animations/khm/high_ready/rifle_cant_lower_hr.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.08" />
+	</Animation>
+
+	<Animation name="hr_rifle_cant_raise_hr" speed="-1.0f">
+		<File name="data/animations/khm/high_ready/rifle_cant_lower_hr.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.08" />
+	</Animation>
+
+	<Animation name="hr_rifle_cant_lower_hp">
+		<File name="data/animations/khm/high_ready/rifle_cant_lower_hp.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.06" />
+	</Animation>
+
+	<Animation name="hr_rifle_cant_raise_hp" speed="-1.0f">
+		<File name="data/animations/khm/high_ready/rifle_cant_lower_hp.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.06" />
+	</Animation>
+
+	<Animation name="hr_rifle_cant_lower_lrc">
+		<File name="data/animations/khm/high_ready/rifle_cant_lower_lrc.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.12" />
+	</Animation>
+
+	<Animation name="hr_rifle_cant_raise_lrc" speed="-1.0f">
+		<File name="data/animations/khm/high_ready/rifle_cant_lower_lrc.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.12" />
+	</Animation>
+
+	<Animation name="hr_rifle_cant_lower_lp">
+		<File name="data/animations/khm/high_ready/rifle_cant_lower_lp.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.08" />
+	</Animation>
+
+	<Animation name="hr_rifle_cant_raise_lp" speed="-1.0f">
+		<File name="data/animations/khm/high_ready/rifle_cant_lower_lp.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.08" />
+	</Animation>
+
+	<!-- Direct Ready Positions <-> Flat True Low Ready (-22 deg) transitions (no 0 deg ADS overshoot) -->
+	<Animation name="hr_rifle_lr_lower_hr">
+		<File name="data/animations/khm/high_ready/rifle_lr_lower_hr.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.08" />
+	</Animation>
+
+	<Animation name="hr_rifle_lr_raise_hr" speed="-1.0f">
+		<File name="data/animations/khm/high_ready/rifle_lr_lower_hr.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.08" />
+	</Animation>
+
+	<Animation name="hr_rifle_lr_lower_hp">
+		<File name="data/animations/khm/high_ready/rifle_lr_lower_hp.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.06" />
+	</Animation>
+
+	<Animation name="hr_rifle_lr_raise_hp" speed="-1.0f">
+		<File name="data/animations/khm/high_ready/rifle_lr_lower_hp.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.06" />
+	</Animation>
+
+	<Animation name="hr_rifle_lr_lower_lrc">
+		<File name="data/animations/khm/high_ready/rifle_lr_lower_lrc.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.08" />
+	</Animation>
+
+	<Animation name="hr_rifle_lr_raise_lrc" speed="-1.0f">
+		<File name="data/animations/khm/high_ready/rifle_lr_lower_lrc.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.08" />
+	</Animation>
+
+	<Animation name="hr_rifle_lr_lower_lp">
+		<File name="data/animations/khm/high_ready/rifle_lr_lower_lp.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.08" />
+	</Animation>
+
+	<Animation name="hr_rifle_lr_raise_lp" speed="-1.0f">
+		<File name="data/animations/khm/high_ready/rifle_lr_lower_lp.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.08" />
+	</Animation>
+
+	<Animation name="hr_pistol_lr_lower_hr">
+		<File name="data/animations/khm/high_ready/pistol_lr_lower_hr.khm" />
+	</Animation>
+
+	<Animation name="hr_pistol_lr_raise_hr" speed="-1.0f">
+		<File name="data/animations/khm/high_ready/pistol_lr_lower_hr.khm" />
+	</Animation>
+
+	<Animation name="hr_pistol_lr_lower_lrc">
+		<File name="data/animations/khm/high_ready/pistol_lr_lower_lrc.khm" />
+	</Animation>
+
+	<Animation name="hr_pistol_lr_raise_lrc" speed="-1.0f">
+		<File name="data/animations/khm/high_ready/pistol_lr_lower_lrc.khm" />
+	</Animation>
+
+	<Animation name="hr_pistol_lr_lower_lp">
+		<File name="data/animations/khm/high_ready/pistol_lr_lower_lp.khm" />
+	</Animation>
+
+	<Animation name="hr_pistol_lr_raise_lp" speed="-1.0f">
+		<File name="data/animations/khm/high_ready/pistol_lr_lower_lp.khm" />
+	</Animation>
+
+	<!-- Direct Ready Positions <-> Canted True Low Ready (-20 deg) transitions (no 0 deg overshoot) -->
+	<Animation name="hr_rifle_cant_lr_lower_hr">
+		<File name="data/animations/khm/high_ready/rifle_cant_lr_lower_hr.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.08" />
+	</Animation>
+
+	<Animation name="hr_rifle_cant_lr_raise_hr" speed="-1.0f">
+		<File name="data/animations/khm/high_ready/rifle_cant_lr_lower_hr.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.08" />
+	</Animation>
+
+	<Animation name="hr_rifle_cant_lr_lower_hp">
+		<File name="data/animations/khm/high_ready/rifle_cant_lr_lower_hp.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.06" />
+	</Animation>
+
+	<Animation name="hr_rifle_cant_lr_raise_hp" speed="-1.0f">
+		<File name="data/animations/khm/high_ready/rifle_cant_lr_lower_hp.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.06" />
+	</Animation>
+
+	<Animation name="hr_rifle_cant_lr_lower_lrc">
+		<File name="data/animations/khm/high_ready/rifle_cant_lr_lower_lrc.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.12" />
+	</Animation>
+
+	<Animation name="hr_rifle_cant_lr_raise_lrc" speed="-1.0f">
+		<File name="data/animations/khm/high_ready/rifle_cant_lr_lower_lrc.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.12" />
+	</Animation>
+
+	<Animation name="hr_rifle_cant_lr_lower_lp">
+		<File name="data/animations/khm/high_ready/rifle_cant_lr_lower_lp.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.08" />
+	</Animation>
+
+	<Animation name="hr_rifle_cant_lr_raise_lp" speed="-1.0f">
+		<File name="data/animations/khm/high_ready/rifle_cant_lr_lower_lp.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.08" />
+	</Animation>
+
+	<!-- Tactical Sprint (COD 3rd-person one-handed raised right arm + free-pumping left arm, NO gunTwoHanded IK) -->
+	<Animation name="hr_rifle_tac_sprint" speedSyncWithUnit="3.2" loop="true">
+		<File name="data/animations/khm/high_ready/rifle_tac_sprint.khm" />
+		<Mask name="data/animations/khm/animation_masks/human_lower_body.khm" />
+	</Animation>
+
+	<Animation name="hr_pistol_tac_sprint" speedSyncWithUnit="2.8" loop="true">
+		<File name="data/animations/khm/high_ready/pistol_tac_sprint.khm" />
+		<Mask name="data/animations/khm/animation_masks/human_lower_body.khm" />
+	</Animation>
+
+	<!-- Muzzle Strike Variations (21 frames / 0.667s, synced to Event frame="7") -->
+	<Animation name="hr_rifle_melee_lr">
+		<File name="data/animations/khm/high_ready/rifle_melee_low_ready.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.06" />
+		<Event frame="7" />
+	</Animation>
+
+	<Animation name="hr_rifle_melee_hr">
+		<File name="data/animations/khm/high_ready/rifle_melee_high_ready.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.06" />
+		<Event frame="7" />
+	</Animation>
+
+	<Animation name="hr_rifle_melee_hp">
+		<File name="data/animations/khm/high_ready/rifle_melee_high_port.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.06" />
+		<Event frame="7" />
+	</Animation>
+
+	<Animation name="hr_rifle_melee_aim">
+		<File name="data/animations/khm/high_ready/rifle_melee_aim.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.06" />
+		<Event frame="7" />
+	</Animation>
+
+	<Animation name="hr_rifle_melee_lrc">
+		<File name="data/animations/khm/high_ready/rifle_melee_low_ready_comp.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.06" />
+		<Event frame="7" />
+	</Animation>
+
+	<Animation name="hr_rifle_melee_dep_lr">
+		<File name="data/animations/khm/high_ready/rifle_melee_dep_lr.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.08" />
+		<Event frame="7" />
+	</Animation>
+
+	<!-- Canted Muzzle Strike Variations (-45 deg inward roll + upright level head, 0.0 deg seams into Canted Aim) -->
+	<Animation name="hr_rifle_melee_cant_aim">
+		<File name="data/animations/khm/high_ready/rifle_melee_cant_aim.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.12" />
+		<Event frame="7" />
+	</Animation>
+
+	<Animation name="hr_rifle_melee_cant_lr">
+		<File name="data/animations/khm/high_ready/rifle_melee_cant_lr.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.12" />
+		<Event frame="7" />
+	</Animation>
+
+	<Animation name="hr_rifle_melee_cant_hr">
+		<File name="data/animations/khm/high_ready/rifle_melee_cant_high_ready.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.12" />
+		<Event frame="7" />
+	</Animation>
+
+	<Animation name="hr_rifle_melee_cant_hp">
+		<File name="data/animations/khm/high_ready/rifle_melee_cant_high_port.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.12" />
+		<Event frame="7" />
+	</Animation>
+
+	<Animation name="hr_rifle_melee_cant_lrc">
+		<File name="data/animations/khm/high_ready/rifle_melee_cant_low_ready_comp.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.12" />
+		<Event frame="7" />
+	</Animation>
+
+	<Animation name="hr_rifle_melee_cant_lp">
+		<File name="data/animations/khm/high_ready/rifle_melee_cant_low_ready.khm" />
+		<IK type="gunTwoHanded" elbowHeightAdjust="-0.12" />
+		<Event frame="7" />
+	</Animation>
+
+	<Animation name="hr_pistol_melee_lr">
+		<File name="data/animations/khm/high_ready/pistol_melee_low_ready.khm" />
+		<Event frame="7" />
+	</Animation>
+
+	<Animation name="hr_pistol_melee_lrc">
+		<File name="data/animations/khm/high_ready/pistol_melee_low_ready_comp.khm" />
+		<Event frame="7" />
+	</Animation>
+
+	<Animation name="hr_pistol_melee_hr">
+		<File name="data/animations/khm/high_ready/pistol_melee_high_ready.khm" />
+		<Event frame="7" />
+	</Animation>
+
+	<Animation name="hr_pistol_melee_aim">
+		<File name="data/animations/khm/high_ready/pistol_melee_aim.khm" />
+		<Event frame="7" />
+	</Animation>
+
+	<Animation name="hr_pistol_melee_dep_lr">
+		<File name="data/animations/khm/high_ready/pistol_melee_dep_lr.khm" />
+		<Event frame="7" />
+	</Animation>
+</Animations>

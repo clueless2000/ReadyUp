@@ -1,0 +1,10 @@
+<Mod title="Ready Up"
+     description="Adds authentic two-layer CQB weapon stances to Door Kickers 2: shoulder-mounted True Low Ready (depressed muzzle so operators look over the optic for faster PID, snapping up to full ADS only when acquiring/firing at targets) plus compressed High Ready, High Port, Low Ready, and Low Port stances near walls or with Keep Ready Until Contact. Includes COD-style Tactical Sprint, stance-matched CQB Muzzle Strikes, real callsign/squad detection, animation speed scaling, full Replay &amp; bidirectional Co-op sync, and slung multi-part weapon attachment repair."
+     image="mod_image.jpg"
+     author="Local"
+     tags="Native DLL code,Animations"
+     changeNotes="v1.1: Added authentic two-layer True Low Ready (shoulder-mounted depressed muzzle across idle/walk/strafe while non-aiming, snapping crisply up to native full ADS when engaging targets with phase-locked leg continuity), added Tactical 45-degree Inward Weapon Cant (standing idle/walk/strafe/fire + combined Canted True Low Ready with upright level head + simultaneous raise-and-roll transitions from all 4 Ready stances, Global + per-unit Off / Auto (NVG/Dark) / Always On + C / Shift+C hotkeys), added Auto High Ready on Teammates (fully compatible with Rake5000's Realistic Gameplay Overhaul / Friendly Fire Prevention), renamed native idle_low accurately to Low Port (Native), added dedicated Compressed Low Ready stances &amp; muzzle strikes, added Cycle Global Stance hotkey (Shift+J), and updated Co-op and Replay sync."
+     languageMod=""
+     gameVersion="116"
+     version="1.1"
+/>
